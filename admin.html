@@ -41,6 +41,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           <button onclick="switchTab('quotes')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Quotes</button>
           <button onclick="switchTab('messages')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Messages</button>
           <button onclick="switchTab('reports')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Reports</button>
+          <button onclick="switchTab('contractors')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Contractor Bundle</button>
         </div>
       </div>
     </div>
@@ -67,10 +68,12 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               <option value="Weekend Warrior">Weekend Warrior - $325</option>
               <option value="Standard 5-Day" selected>Standard 5-Day - $395</option>
               <option value="Extended 10-Day">Extended 10-Day - $475</option>
+              <option value="Contractor Bundle">Contractor Bundle - $350</option>
             </select>
             <input id="job-date" type="date" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
             <input id="job-total" type="number" placeholder="Total" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           </div>
+          <textarea id="job-notes" rows="2" placeholder="Customer notes (gate code, placement, special instructions...)" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm"></textarea>
           <button onclick="addJob()" class="px-4 py-2 rounded bg-[#4A633C] text-white text-sm font-bold">Add Job</button>
         </div>
         <h2 class="font-black text-lg">Jobs / Dispatch</h2>
@@ -120,6 +123,30 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       </div>
 
       <!-- REPORTS -->
+      <div id="tab-contractors" class="hidden space-y-4">
+        <h2 class="font-black text-lg">Contractor Bundle</h2>
+        <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-3">
+          <p class="text-sm text-stone-300">Special pricing for regular contractors. Default rate is $350 per 15-yard bin (adjust as needed).</p>
+          <div class="grid sm:grid-cols-2 gap-2">
+            <input id="cb-name" placeholder="Contractor name" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+            <input id="cb-phone" placeholder="Phone" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+          </div>
+          <div class="grid sm:grid-cols-2 gap-2">
+            <select id="cb-rate" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+              <option value="325">$325 — Weekend Rate</option>
+              <option value="350" selected>$350 — Standard Contractor</option>
+              <option value="375">$375 — Preferred</option>
+              <option value="395">$395 — Regular</option>
+              <option value="425">$425 — Extended</option>
+            </select>
+            <input id="cb-total" type="number" placeholder="Total for this job" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+          </div>
+          <textarea id="cb-notes" rows="2" placeholder="Notes (volume commitment, preferred placement, etc.)" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm"></textarea>
+          <button onclick="addContractorBundle()" class="px-4 py-2 rounded bg-[#4A633C] text-white text-sm font-bold">Save Contractor Rate</button>
+        </div>
+        <div id="contractors-list" class="space-y-2"></div>
+      </div>
+
       <div id="tab-reports" class="hidden space-y-4">
         <h2 class="font-black text-lg">Reports</h2>
         <div id="reports-content" class="grid sm:grid-cols-3 gap-4"></div>
@@ -179,7 +206,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
 
     function switchTab(t) {
-      ['fleet','jobs','customers','quotes','messages','reports'].forEach(id => {
+      ['fleet','jobs','customers','quotes','messages','reports','contractors'].forEach(id => {
         document.getElementById('tab-'+id).classList.add('hidden');
       });
       document.getElementById('tab-'+t).classList.remove('hidden');
@@ -229,7 +256,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       }
     }
 
-    function renderAll() { renderFleet(); renderJobs(); renderCustomers(); renderQuotes(); renderMessages(); }
+    function renderAll() { renderFleet(); renderJobs(); renderCustomers(); renderQuotes(); renderMessages(); renderContractors(); }
 
     function renderFleet() {
       const el = document.getElementById('fleet-list');
@@ -302,6 +329,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               <div class="font-bold truncate">${j.name}</div>
               <div class="text-xs text-stone-400 truncate">${j.package || ''} • ${j.address || ''}</div>
               <div class="text-xs text-stone-500">${j.date || ''}</div>
+              ${j.notes ? `<div class="text-xs text-stone-300 mt-1 italic">Notes: ${j.notes}</div>` : ''}
             </div>
             <button onclick="deleteJob('${j.id}')" class="text-xs px-2 py-1 rounded border border-red-800 text-red-300 hover:bg-red-900/50 shrink-0">Delete</button>
           </div>
@@ -562,30 +590,70 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       renderMessages();
     }
 
-    function addJob() {
+    function addContractorBundle() {
+      const name = document.getElementById("cb-name").value;
+      if (!name) return alert("Enter contractor name");
+      const entry = {
+        id: "c" + Date.now(),
+        name,
+        phone: document.getElementById("cb-phone").value,
+        rate: parseFloat(document.getElementById("cb-rate").value) || 350,
+        total: parseFloat(document.getElementById("cb-total").value) || 0,
+        notes: document.getElementById("cb-notes").value
+      };
+      if (!state.contractors) state.contractors = [];
+      state.contractors.push(entry);
+      save();
+      document.getElementById("cb-name").value = "";
+      document.getElementById("cb-phone").value = "";
+      document.getElementById("cb-notes").value = "";
+      document.getElementById("cb-total").value = "";
+      renderContractors();
+      alert("Contractor rate saved");
+    }
+    function renderContractors() {
+      const el = document.getElementById("contractors-list");
+      if (!el) return;
+      const list = state.contractors || [];
+      el.innerHTML = list.map(c => `
+        <div class="bg-[#1A2018] p-3 rounded-xl border border-[#3B5030] text-sm">
+          <div class="font-bold">${c.name} — $${c.rate}/bin${c.total ? ' • Total: $' + c.total : ''}</div>
+          <div class="text-xs text-stone-400">${c.phone || ''}</div>
+          ${c.notes ? `<div class="text-xs text-stone-300 mt-1">${c.notes}</div>` : ''}
+        </div>
+      `).join('') || '<p class="text-stone-500 text-sm">No contractor rates saved yet.</p>';
+    }
+
+    async function addJob() {
       const name = document.getElementById("job-name").value;
       if (!name) return alert("Enter a customer name");
       const pkg = document.getElementById("job-package").value;
-      const prices = { "Weekend Warrior": 325, "Standard 5-Day": 395, "Extended 10-Day": 475 };
-      const job = {
-        id: "j" + Date.now(),
-        name,
-        phone: document.getElementById("job-phone").value,
-        address: document.getElementById("job-address").value,
-        package: pkg,
-        date: document.getElementById("job-date").value || new Date().toISOString().split("T")[0],
-        total: parseFloat(document.getElementById("job-total").value) || prices[pkg] || 0,
-        status: "Scheduled",
-        bin: "—",
-        overage: 0
+      const prices = { "Weekend Warrior": 325, "Standard 5-Day": 395, "Extended 10-Day": 475, "Contractor Bundle": 350 };
+      const notes = document.getElementById("job-notes")?.value || "";
+      const jobData = {
+        Name: name,
+        Phone: document.getElementById("job-phone").value,
+        Address: document.getElementById("job-address").value,
+        Package: pkg,
+        Date: document.getElementById("job-date").value || new Date().toISOString().split("T")[0],
+        Total: parseFloat(document.getElementById("job-total").value) || prices[pkg] || 0,
+        Status: "Scheduled",
+        Notes: notes
       };
-      state.jobs.unshift(job);
-      save();
-      document.getElementById("job-name").value = "";
-      document.getElementById("job-phone").value = "";
-      document.getElementById("job-address").value = "";
-      document.getElementById("job-total").value = "";
-      renderJobs();
+      try {
+        const { error } = await sb.from('Bookings').insert([jobData]);
+        if (error) throw error;
+        document.getElementById("job-name").value = "";
+        document.getElementById("job-phone").value = "";
+        document.getElementById("job-address").value = "";
+        document.getElementById("job-total").value = "";
+        if (document.getElementById("job-notes")) document.getElementById("job-notes").value = "";
+        await loadBookings();
+        alert("Job created");
+      } catch(e) {
+        console.error(e);
+        alert("Failed to save job to database. Check console.");
+      }
     }
 
     
