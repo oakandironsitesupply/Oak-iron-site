@@ -256,7 +256,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             total: b.Total || b.total || 0,
             status: b.Status || b.status || 'Confirmed',
             notes: b.Notes || b.notes || '',
-            clientId: b.ClientId || b.clientId || '',
+            clientId: f.clientId || b.ClientId || b.clientId || '',
             bin: f.bin || '—',
             weight: f.weight || 0,
             overage: f.overage || 0,
@@ -782,17 +782,22 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const jobData = {
         Name: name,
         Phone: document.getElementById("job-phone").value,
-        ClientId: clientId,
         Address: document.getElementById("job-address").value,
         Package: pkg,
         Date: document.getElementById("job-date").value || new Date().toISOString().split("T")[0],
         Total: parseFloat(document.getElementById("job-total").value) || prices[pkg] || 0,
-        Status: "Scheduled",
-        Notes: notes
+        Status: "Scheduled"
       };
+      if (notes) jobData.Notes = notes;
       try {
-        const { error } = await sb.from('Bookings').insert([jobData]);
+        const { data, error } = await sb.from('Bookings').insert([jobData]).select();
         if (error) throw error;
+        // Keep client link locally so spend tracking still works
+        if (data && data[0] && clientId) {
+          if (!feesStore[data[0].id]) feesStore[data[0].id] = {};
+          feesStore[data[0].id].clientId = clientId;
+          saveFees();
+        }
         document.getElementById("job-name").value = "";
         document.getElementById("job-phone").value = "";
         document.getElementById("job-address").value = "";
