@@ -37,6 +37,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         <div class="flex gap-2 flex-wrap">
           <button onclick="switchTab('fleet')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Fleet</button>
           <button onclick="switchTab('jobs')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Jobs</button>
+          <button onclick="switchTab('completed')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Completed</button>
           <button onclick="switchTab('customers')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Customers</button>
           <button onclick="switchTab('quotes')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Quotes</button>
           <button onclick="switchTab('messages')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Messages</button>
@@ -57,7 +58,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       <!-- JOBS -->
       <div id="tab-jobs" class="hidden space-y-4">
         <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-2">
-          <h3 class="font-bold text-sm">Add Job from Email</h3>
+          <h3 class="font-bold text-sm">Add Job</h3>
+          <select id="job-client" onchange="selectClientForJob()" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+            <option value="">— Select existing client profile (or enter new below) —</option>
+          </select>
           <div class="grid sm:grid-cols-2 gap-2">
             <input id="job-name" placeholder="Customer name" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
             <input id="job-phone" placeholder="Phone" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
@@ -78,6 +82,13 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         </div>
         <h2 class="font-black text-lg">Jobs / Dispatch</h2>
         <div id="jobs-list" class="space-y-3"></div>
+      </div>
+
+      <!-- COMPLETED -->
+      <div id="tab-completed" class="hidden space-y-4">
+        <h2 class="font-black text-lg">Completed Jobs</h2>
+        <p class="text-xs text-stone-400">These jobs are finished. Customer profiles and totals stay intact.</p>
+        <div id="completed-list" class="space-y-3"></div>
       </div>
 
       <!-- CUSTOMERS -->
@@ -206,7 +217,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
 
     function switchTab(t) {
-      ['fleet','jobs','customers','quotes','messages','reports','contractors'].forEach(id => {
+      ['fleet','jobs','customers','quotes','messages','reports','contractors','completed'].forEach(id => {
         document.getElementById('tab-'+id).classList.add('hidden');
       });
       document.getElementById('tab-'+t).classList.remove('hidden');
@@ -232,6 +243,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             total: b.Total || b.total || 0,
             status: b.Status || b.status || 'Confirmed',
             notes: b.Notes || b.notes || '',
+            clientId: b.ClientId || b.clientId || '',
             bin: f.bin || '—',
             weight: f.weight || 0,
             overage: f.overage || 0,
@@ -251,12 +263,14 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             if (bin) { bin.status = 'on-site'; bin.jobId = j.id; bin.jobName = j.name; }
           }
         });
+        updateClientSpend();
+        refreshClientDropdown();
         renderJobs();
         renderFleet();
       }
     }
 
-    function renderAll() { renderFleet(); renderJobs(); renderCustomers(); renderQuotes(); renderMessages(); renderContractors(); }
+    function renderAll() { updateClientSpend(); refreshClientDropdown(); renderFleet(); renderJobs(); renderCompleted(); renderCustomers(); renderQuotes(); renderMessages(); renderContractors(); }
 
     function renderFleet() {
       const el = document.getElementById('fleet-list');
@@ -307,6 +321,40 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       } catch(e) { console.log('Bin update failed', e); }
     }
 
+    async function markComplete(id) {
+      try {
+        await sb.from('Bookings').update({ Status: 'Complete' }).eq('id', id);
+      } catch(e) { console.log('Status update failed', e); }
+      const job = state.jobs.find(j => String(j.id) === String(id));
+      if (job) job.status = 'Complete';
+      // Free the bin if assigned
+      if (job && job.bin && job.bin !== '—') {
+        const bin = state.bins.find(b => b.id === job.bin);
+        if (bin) { bin.status = 'yard'; bin.jobId = null; bin.jobName = null; }
+        job.bin = '—';
+      }
+      save();
+      renderJobs();
+      renderCompleted();
+      renderFleet();
+      updateClientSpend();
+      renderCustomers();
+    }
+
+    function renderCompleted() {
+      const el = document.getElementById('completed-list');
+      if (!el) return;
+      const done = state.jobs.filter(j => (j.status || '').toLowerCase() === 'complete' || (j.status || '').toLowerCase() === 'completed');
+      el.innerHTML = done.map(j => `
+        <div class="bg-[#1A2018] p-3 rounded-xl border border-[#3B5030] text-sm opacity-80">
+          <div class="font-bold">${j.name}</div>
+          <div class="text-xs text-stone-400">${j.package || ''} • ${j.address || ''}</div>
+          <div class="text-xs text-stone-500">${j.date || ''} • $${j.total || 0}</div>
+          ${j.notes ? `<div class="text-xs text-stone-300 mt-1">${j.notes}</div>` : ''}
+        </div>
+      `).join('') || '<p class="text-stone-500 text-sm">No completed jobs yet.</p>';
+    }
+
     async function deleteJob(id) {
       const confirm = prompt('Type DELETE to confirm:');
       if (confirm !== 'DELETE') return;
@@ -322,7 +370,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
 
     function renderJobs() {
       const el = document.getElementById('jobs-list');
-      el.innerHTML = state.jobs.map(j => `
+      const active = state.jobs.filter(j => (j.status || '').toLowerCase() !== 'complete' && (j.status || '').toLowerCase() !== 'completed');
+      el.innerHTML = active.map(j => `
         <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-3">
           <div class="flex justify-between items-start gap-4">
             <div class="min-w-0">
@@ -331,7 +380,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               <div class="text-xs text-stone-500">${j.date || ''}</div>
               ${j.notes ? `<div class="text-xs text-stone-300 mt-1 italic">Notes: ${j.notes}</div>` : ''}
             </div>
-            <button onclick="deleteJob('${j.id}')" class="text-xs px-2 py-1 rounded border border-red-800 text-red-300 hover:bg-red-900/50 shrink-0">Delete</button>
+            <div class="flex gap-1 shrink-0">
+              <button onclick="markComplete('${j.id}')" class="text-xs px-2 py-1 rounded border border-[#4A633C] text-[#A3C78C] hover:bg-[#4A633C]/30">Complete</button>
+              <button onclick="deleteJob('${j.id}')" class="text-xs px-2 py-1 rounded border border-red-800 text-red-300 hover:bg-red-900/50">Delete</button>
+            </div>
           </div>
           <div class="flex flex-wrap gap-2 text-xs">
             <span class="px-2 py-1 rounded bg-[#232B21]">${j.status || 'Scheduled'}</span>
@@ -392,6 +444,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         save();
         saveFees();
         updateBinStatus(binId, 'on-site', jobId);
+        updateClientSpend();
+        refreshClientDropdown();
         renderJobs();
         renderFleet();
       }
@@ -424,6 +478,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             </div>
           </div>
           <div class="text-xs text-stone-500 mt-2">${(c.addresses||[]).length} address(es) • ${c.customPrice ? 'Custom: $'+c.customPrice : 'Standard pricing'}</div>
+          <div class="text-xs text-[#A3C78C] mt-1">Total spent: $${(c.totalSpent||0).toFixed(2)} • ${(c.jobCount||0)} jobs</div>
           <button onclick="event.stopPropagation(); deleteCustomer('${c.id}')" class="mt-2 text-xs px-2 py-1 rounded border border-red-800 text-red-300 hover:bg-red-900/50">Delete</button>
         </div>
       `).join('') || '<p class="text-stone-500">No customers yet. Click "+ New Customer" to add one.</p>';
@@ -466,8 +521,13 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           <button onclick="addAddress('${c.id}')" class="mt-2 text-xs px-3 py-1 rounded border border-[#3B5030]">+ Add Address</button>
         </div>
         <div>
-          <label class="text-xs text-stone-400">Job History</label>
-          <div class="text-xs text-stone-500 mt-1">${(c.jobs||[]).map(j => `${j.date}: ${j.package} — $${j.total}`).join('<br>') || 'No jobs yet'}</div>
+          <label class="text-xs text-stone-400">Job History & Total Spend</label>
+          <div class="text-sm text-[#A3C78C] mt-1 mb-2">Total: $${(c.totalSpent||0).toFixed(2)} across ${(c.jobCount||0)} jobs</div>
+          <div class="text-xs text-stone-500 space-y-1 max-h-40 overflow-y-auto">
+            ${(state.jobs||[]).filter(j => j.clientId === c.id || j.name === c.name).map(j => 
+              `<div class="bg-[#0F1410] p-2 rounded">${j.date || ''} • ${j.package || ''} • $${j.total || 0} • ${j.status || ''}</div>`
+            ).join('') || '<div>No jobs linked yet</div>'}
+          </div>
         </div>
         <button onclick="saveCustomer('${c.id}')" class="w-full py-2 rounded bg-[#4A633C] text-white font-bold text-sm">Save Changes</button>
       `;
@@ -624,15 +684,47 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       `).join('') || '<p class="text-stone-500 text-sm">No contractor rates saved yet.</p>';
     }
 
+    function refreshClientDropdown() {
+      const sel = document.getElementById('job-client');
+      if (!sel) return;
+      const current = sel.value;
+      sel.innerHTML = '<option value="">— Select existing client profile (or enter new below) —</option>' +
+        (state.customers || []).map(c => `<option value="${c.id}">${c.name}${c.type ? ' ('+c.type+')' : ''}</option>`).join('');
+      if (current) sel.value = current;
+    }
+
+    function selectClientForJob() {
+      const id = document.getElementById('job-client').value;
+      if (!id) return;
+      const c = state.customers.find(x => x.id === id);
+      if (!c) return;
+      document.getElementById('job-name').value = c.name || '';
+      document.getElementById('job-phone').value = c.phone || '';
+      if (c.addresses && c.addresses[0]) {
+        document.getElementById('job-address').value = c.addresses[0].street || '';
+      }
+      if (c.customPrice) document.getElementById('job-total').value = c.customPrice;
+    }
+
+    function updateClientSpend() {
+      (state.customers || []).forEach(c => {
+        const jobs = (state.jobs || []).filter(j => j.clientId === c.id || j.name === c.name);
+        c.jobCount = jobs.length;
+        c.totalSpent = jobs.reduce((s, j) => s + (parseFloat(j.total) || 0), 0);
+      });
+    }
+
     async function addJob() {
       const name = document.getElementById("job-name").value;
       if (!name) return alert("Enter a customer name");
       const pkg = document.getElementById("job-package").value;
       const prices = { "Weekend Warrior": 325, "Standard 5-Day": 395, "Extended 10-Day": 475, "Contractor Bundle": 350 };
       const notes = document.getElementById("job-notes")?.value || "";
+      const clientId = document.getElementById("job-client")?.value || "";
       const jobData = {
         Name: name,
         Phone: document.getElementById("job-phone").value,
+        ClientId: clientId,
         Address: document.getElementById("job-address").value,
         Package: pkg,
         Date: document.getElementById("job-date").value || new Date().toISOString().split("T")[0],
