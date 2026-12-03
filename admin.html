@@ -72,7 +72,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               <option value="Weekend Warrior">Weekend Warrior - $325</option>
               <option value="Standard 5-Day" selected>Standard 5-Day - $395</option>
               <option value="Extended 10-Day">Extended 10-Day - $475</option>
-
+              <option value="Contractor">Contractor</option>
             </select>
             <input id="job-date" type="date" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
             <input id="job-total" type="number" placeholder="Total" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
@@ -347,6 +347,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             <option ${j.package==='Weekend Warrior'?'selected':''}>Weekend Warrior</option>
             <option ${j.package==='Standard 5-Day'?'selected':''}>Standard 5-Day</option>
             <option ${j.package==='Extended 10-Day'?'selected':''}>Extended 10-Day</option>
+            <option ${j.package==='Contractor'?'selected':''}>Contractor</option>
           </select>
           <input id="ej-date" type="date" value="${j.date||''}" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <input id="ej-total" type="number" value="${j.total||''}" placeholder="Total" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
@@ -775,7 +776,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const name = document.getElementById("job-name").value;
       if (!name) return alert("Enter a customer name");
       const pkg = document.getElementById("job-package").value;
-      const prices = { "Weekend Warrior": 325, "Standard 5-Day": 395, "Extended 10-Day": 475, "Contractor Bundle": 350 };
+      const prices = { "Weekend Warrior": 325, "Standard 5-Day": 395, "Extended 10-Day": 475, "Contractor": 0, "Contractor Bundle": 350 };
       const notes = document.getElementById("job-notes")?.value || "";
       const clientId = document.getElementById("job-client")?.value || "";
       const jobData = {
