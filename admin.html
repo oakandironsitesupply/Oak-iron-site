@@ -42,7 +42,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           <button onclick="switchTab('quotes')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Quotes</button>
           <button onclick="switchTab('messages')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Messages</button>
           <button onclick="switchTab('reports')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Reports</button>
-          <button onclick="switchTab('contractors')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Contractor Bundle</button>
+
         </div>
       </div>
     </div>
@@ -72,7 +72,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               <option value="Weekend Warrior">Weekend Warrior - $325</option>
               <option value="Standard 5-Day" selected>Standard 5-Day - $395</option>
               <option value="Extended 10-Day">Extended 10-Day - $475</option>
-              <option value="Contractor Bundle">Contractor Bundle - $350</option>
+
             </select>
             <input id="job-date" type="date" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
             <input id="job-total" type="number" placeholder="Total" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
@@ -134,30 +134,6 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       </div>
 
       <!-- REPORTS -->
-      <div id="tab-contractors" class="hidden space-y-4">
-        <h2 class="font-black text-lg">Contractor Bundle</h2>
-        <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-3">
-          <p class="text-sm text-stone-300">Special pricing for regular contractors. Default rate is $350 per 15-yard bin (adjust as needed).</p>
-          <div class="grid sm:grid-cols-2 gap-2">
-            <input id="cb-name" placeholder="Contractor name" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
-            <input id="cb-phone" placeholder="Phone" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
-          </div>
-          <div class="grid sm:grid-cols-2 gap-2">
-            <select id="cb-rate" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
-              <option value="325">$325 — Weekend Rate</option>
-              <option value="350" selected>$350 — Standard Contractor</option>
-              <option value="375">$375 — Preferred</option>
-              <option value="395">$395 — Regular</option>
-              <option value="425">$425 — Extended</option>
-            </select>
-            <input id="cb-total" type="number" placeholder="Total for this job" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
-          </div>
-          <textarea id="cb-notes" rows="2" placeholder="Notes (volume commitment, preferred placement, etc.)" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm"></textarea>
-          <button onclick="addContractorBundle()" class="px-4 py-2 rounded bg-[#4A633C] text-white text-sm font-bold">Save Contractor Rate</button>
-        </div>
-        <div id="contractors-list" class="space-y-2"></div>
-      </div>
-
       <div id="tab-reports" class="hidden space-y-4">
         <h2 class="font-black text-lg">Reports</h2>
         <div id="reports-content" class="grid sm:grid-cols-3 gap-4"></div>
@@ -210,6 +186,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         document.getElementById('admin-view').classList.remove('hidden');
         renderAll();
       loadBookings();
+      loadCustomers();
       setInterval(loadBookings, 30000);
       } else {
         document.getElementById('pw-error').classList.remove('hidden');
@@ -217,7 +194,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
 
     function switchTab(t) {
-      ['fleet','jobs','customers','quotes','messages','reports','contractors','completed'].forEach(id => {
+      ['fleet','jobs','customers','quotes','messages','reports','completed'].forEach(id => {
         document.getElementById('tab-'+id).classList.add('hidden');
       });
       document.getElementById('tab-'+t).classList.remove('hidden');
@@ -227,6 +204,42 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
 
     
+    async function loadCustomers() {
+      try {
+        const { data, error } = await sb.from('Customers').select('*');
+        if (!error && data) {
+          state.customers = data.map(c => ({
+            id: c.id || c.Id,
+            name: c.Name || c.name,
+            phone: c.Phone || c.phone || '',
+            email: c.Email || c.email || '',
+            type: c.Type || c.type || 'Homeowner',
+            balance: c.Balance || c.balance || 0,
+            customPrice: c.CustomPrice || c.customPrice || null,
+            addresses: c.Addresses || c.addresses || [],
+            notes: c.Notes || c.notes || ''
+          }));
+          save();
+        }
+      } catch(e) { console.log('Customers table not ready yet', e); }
+    }
+
+    async function saveCustomerToDb(c) {
+      try {
+        await sb.from('Customers').upsert({
+          id: c.id,
+          Name: c.name,
+          Phone: c.phone || '',
+          Email: c.email || '',
+          Type: c.type || 'Homeowner',
+          Balance: c.balance || 0,
+          CustomPrice: c.customPrice,
+          Addresses: c.addresses || [],
+          Notes: c.notes || ''
+        }, { onConflict: 'id' });
+      } catch(e) { console.log('Customer save to DB failed', e); }
+    }
+
     async function loadBookings() {
       const { data, error } = await sb.from('Bookings').select('*').order('id', { ascending: false });
       if (error) console.error('Load bookings error', error);
@@ -270,7 +283,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       }
     }
 
-    function renderAll() { updateClientSpend(); refreshClientDropdown(); renderFleet(); renderJobs(); renderCompleted(); renderCustomers(); renderQuotes(); renderMessages(); renderContractors(); }
+    function renderAll() { updateClientSpend(); refreshClientDropdown(); renderFleet(); renderJobs(); renderCompleted(); renderCustomers(); renderQuotes(); renderMessages(); }
 
     function renderFleet() {
       const el = document.getElementById('fleet-list');
@@ -319,6 +332,52 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       try {
         await sb.from('Bins').upsert({ id: binId, Status: status, Job_id: jobId }, { onConflict: 'id' });
       } catch(e) { console.log('Bin update failed', e); }
+    }
+
+    function editJob(id) {
+      const j = state.jobs.find(x => String(x.id) === String(id));
+      if (!j) return;
+      document.getElementById('modal-name').textContent = 'Edit Job';
+      document.getElementById('modal-body').innerHTML = `
+        <div class="space-y-2">
+          <input id="ej-name" value="${j.name||''}" placeholder="Name" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+          <input id="ej-phone" value="${j.phone||''}" placeholder="Phone" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+          <input id="ej-address" value="${j.address||''}" placeholder="Address" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+          <select id="ej-package" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+            <option ${j.package==='Weekend Warrior'?'selected':''}>Weekend Warrior</option>
+            <option ${j.package==='Standard 5-Day'?'selected':''}>Standard 5-Day</option>
+            <option ${j.package==='Extended 10-Day'?'selected':''}>Extended 10-Day</option>
+          </select>
+          <input id="ej-date" type="date" value="${j.date||''}" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+          <input id="ej-total" type="number" value="${j.total||''}" placeholder="Total" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+          <textarea id="ej-notes" rows="2" placeholder="Notes" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">${j.notes||''}</textarea>
+          <button onclick="saveJobEdit('${j.id}')" class="w-full py-2 rounded bg-[#4A633C] text-white font-bold text-sm">Save Changes</button>
+        </div>
+      `;
+      document.getElementById('cust-modal').classList.remove('hidden');
+    }
+
+    async function saveJobEdit(id) {
+      const j = state.jobs.find(x => String(x.id) === String(id));
+      if (!j) return;
+      j.name = document.getElementById('ej-name').value;
+      j.phone = document.getElementById('ej-phone').value;
+      j.address = document.getElementById('ej-address').value;
+      j.package = document.getElementById('ej-package').value;
+      j.date = document.getElementById('ej-date').value;
+      j.total = parseFloat(document.getElementById('ej-total').value) || 0;
+      j.notes = document.getElementById('ej-notes').value;
+      try {
+        await sb.from('Bookings').update({
+          Name: j.name, Phone: j.phone, Address: j.address,
+          Package: j.package, Total: j.total, Notes: j.notes, Date: j.date
+        }).eq('id', id);
+      } catch(e) { console.error(e); }
+      save();
+      closeModal();
+      renderJobs();
+      updateClientSpend();
+      renderCustomers();
     }
 
     async function markComplete(id) {
@@ -381,6 +440,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               ${j.notes ? `<div class="text-xs text-stone-300 mt-1 italic">Notes: ${j.notes}</div>` : ''}
             </div>
             <div class="flex gap-1 shrink-0">
+              <button onclick="editJob('${j.id}')" class="text-xs px-2 py-1 rounded border border-[#3B5030] text-stone-300 hover:bg-[#2E382B]">Edit</button>
               <button onclick="markComplete('${j.id}')" class="text-xs px-2 py-1 rounded border border-[#4A633C] text-[#A3C78C] hover:bg-[#4A633C]/30">Complete</button>
               <button onclick="deleteJob('${j.id}')" class="text-xs px-2 py-1 rounded border border-red-800 text-red-300 hover:bg-red-900/50">Delete</button>
             </div>
@@ -540,8 +600,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const name = prompt('Customer name:');
       if (!name) return;
       const id = Date.now().toString();
-      state.customers.push({ id, name, phone: '', email: '', type: 'Homeowner', balance: 0, customPrice: null, addresses: [], jobs: [] });
+      const newC = { id, name, phone: '', email: '', type: 'Homeowner', balance: 0, customPrice: null, addresses: [], jobs: [] };
+      state.customers.push(newC);
       save();
+      saveCustomerToDb(newC);
       renderCustomers();
       openCustomer(id);
     }
@@ -556,6 +618,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
 
     function saveCustomer(id) {
       const c = state.customers.find(x => x.id === id);
+      if (!c) return;
       c.phone = document.getElementById('m-phone').value;
       c.email = document.getElementById('m-email').value;
       c.type = document.getElementById('m-type').value;
@@ -567,6 +630,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         if (c.addresses[idx]) c.addresses[idx][field] = inp.value;
       });
       save();
+      saveCustomerToDb(c);
       closeModal();
       renderCustomers();
     }
@@ -595,7 +659,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               <option ${q.status==='Won'?'selected':''}>Won</option>
               <option ${q.status==='Lost'?'selected':''}>Lost</option>
             </select>
-            <button onclick="deleteQuote('${q.id}')" class="text-xs px-2 py-1 rounded border border-red-800 text-red-300">Delete</button>
+            <button onclick="convertQuoteToJob('${q.id}')" class="text-xs px-2 py-1 rounded border border-[#4A633C] text-[#A3C78C]">Convert to Job</button>
+          <button onclick="deleteQuote('${q.id}')" class="text-xs px-2 py-1 rounded border border-red-800 text-red-300">Delete</button>
           </div>
         </div>
       `).join('') || '<p class="text-stone-500">No quotes yet.</p>';
@@ -617,6 +682,32 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       document.getElementById('q-amount').value = '';
       document.getElementById('q-note').value = '';
       renderQuotes();
+    }
+
+    async function convertQuoteToJob(id) {
+      const q = state.quotes.find(x => x.id === id);
+      if (!q) return;
+      const jobData = {
+        Name: q.name,
+        Phone: q.phone || '',
+        Address: '',
+        Package: 'Standard 5-Day',
+        Date: new Date().toISOString().split('T')[0],
+        Total: parseFloat(q.amount) || 0,
+        Status: 'Scheduled',
+        Notes: q.note || 'Converted from quote'
+      };
+      try {
+        const { error } = await sb.from('Bookings').insert([jobData]);
+        if (error) throw error;
+        q.status = 'Converted';
+        save();
+        await loadBookings();
+        alert('Quote converted to job');
+      } catch(e) {
+        console.error(e);
+        alert('Failed to convert quote');
+      }
     }
 
     function updateQuoteStatus(id, status) {
@@ -648,40 +739,6 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       document.getElementById('msg-body').value = '';
       document.getElementById('msg-template').value = '';
       renderMessages();
-    }
-
-    function addContractorBundle() {
-      const name = document.getElementById("cb-name").value;
-      if (!name) return alert("Enter contractor name");
-      const entry = {
-        id: "c" + Date.now(),
-        name,
-        phone: document.getElementById("cb-phone").value,
-        rate: parseFloat(document.getElementById("cb-rate").value) || 350,
-        total: parseFloat(document.getElementById("cb-total").value) || 0,
-        notes: document.getElementById("cb-notes").value
-      };
-      if (!state.contractors) state.contractors = [];
-      state.contractors.push(entry);
-      save();
-      document.getElementById("cb-name").value = "";
-      document.getElementById("cb-phone").value = "";
-      document.getElementById("cb-notes").value = "";
-      document.getElementById("cb-total").value = "";
-      renderContractors();
-      alert("Contractor rate saved");
-    }
-    function renderContractors() {
-      const el = document.getElementById("contractors-list");
-      if (!el) return;
-      const list = state.contractors || [];
-      el.innerHTML = list.map(c => `
-        <div class="bg-[#1A2018] p-3 rounded-xl border border-[#3B5030] text-sm">
-          <div class="font-bold">${c.name} — $${c.rate}/bin${c.total ? ' • Total: $' + c.total : ''}</div>
-          <div class="text-xs text-stone-400">${c.phone || ''}</div>
-          ${c.notes ? `<div class="text-xs text-stone-300 mt-1">${c.notes}</div>` : ''}
-        </div>
-      `).join('') || '<p class="text-stone-500 text-sm">No contractor rates saved yet.</p>';
     }
 
     function refreshClientDropdown() {
