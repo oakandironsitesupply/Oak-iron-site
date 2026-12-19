@@ -264,7 +264,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             daysFee: f.daysFee || 0,
             boards: f.boards || 0,
             boardsFee: f.boardsFee || 0,
-            feesTotal: f.feesTotal || 0
+            feesTotal: f.feesTotal || 0,
+            scaleReceipt: f.scaleReceipt || null
           };
         });
         save();
@@ -453,6 +454,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               <div class="text-xs text-stone-400">${j.package || ''} • ${j.address || ''}</div>
               <div class="text-xs text-stone-500">${j.date || ''} • $${j.total || 0}</div>
               ${j.notes ? `<div class="text-xs text-stone-300 mt-1">${j.notes}</div>` : ''}
+              ${j.scaleReceipt ? `<div class="mt-2"><img src="${j.scaleReceipt}" alt="Scale receipt" class="h-16 w-auto rounded border border-[#3B5030] cursor-pointer" onclick="viewReceipt('${j.id}')" /></div>` : ''}
             </div>
             <button onclick="editJob('${j.id}')" class="text-xs px-3 py-1 rounded border border-[#3B5030] text-stone-300 hover:bg-[#2E382B] shrink-0">Edit</button>
           </div>
@@ -528,6 +530,16 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               </div>
             </div>
           </div>
+          <div class="pt-2 border-t border-[#3B5030] space-y-2">
+            <div class="text-xs font-semibold text-stone-400">Scale Sheet / Dump Receipt</div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <input type="file" accept="image/*" onchange="uploadScaleReceipt('${j.id}', this)" class="text-xs file:mr-2 file:px-2 file:py-1 file:rounded file:border-0 file:bg-[#4A633C] file:text-white file:text-xs" />
+              ${j.scaleReceipt ? `
+                <img src="${j.scaleReceipt}" alt="Scale receipt" class="h-16 w-auto rounded border border-[#3B5030] cursor-pointer" onclick="viewReceipt('${j.id}')" />
+                <button onclick="removeScaleReceipt('${j.id}')" class="text-xs px-2 py-1 rounded border border-red-800 text-red-300">Remove</button>
+              ` : '<span class="text-xs text-stone-500">No receipt uploaded</span>'}
+            </div>
+          </div>
           <div class="flex justify-end pt-2 border-t border-[#3B5030]">
             <div class="text-right text-xs space-y-1">
               <div class="text-stone-400">Package: $${((j.total||0) / 1.0675).toFixed(2)}</div>
@@ -544,7 +556,48 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
 
     
     
-    function assignBin(jobId, binId) {
+    function uploadScaleReceipt(jobId, input) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) {
+        alert('Image must be under 5MB');
+        input.value = '';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        if (!feesStore[jobId]) feesStore[jobId] = {};
+        feesStore[jobId].scaleReceipt = e.target.result;
+        saveFees();
+        const job = state.jobs.find(j => String(j.id) === String(jobId));
+        if (job) job.scaleReceipt = e.target.result;
+        renderJobs();
+        renderCompleted();
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function removeScaleReceipt(jobId) {
+      if (!confirm('Remove the scale receipt photo?')) return;
+      if (feesStore[jobId]) {
+        delete feesStore[jobId].scaleReceipt;
+        saveFees();
+      }
+      const job = state.jobs.find(j => String(j.id) === String(jobId));
+      if (job) job.scaleReceipt = null;
+      renderJobs();
+      renderCompleted();
+    }
+
+    function viewReceipt(jobId) {
+      const job = state.jobs.find(j => String(j.id) === String(jobId));
+      if (!job || !job.scaleReceipt) return;
+      const win = window.open();
+      if (win) {
+        win.document.write('<html><head><title>Scale Receipt</title></head><body style="margin:0;background:#111;display:flex;align-items:center;justify-content:center;min-height:100vh;"><img src="' + job.scaleReceipt + '" style="max-width:100%;max-height:100vh;" /></body></html>');
+        win.document.close();
+      }
+    }
       if (!binId) return;
       const job = state.jobs.find(j => String(j.id) === String(jobId));
       const bin = state.bins.find(b => b.id === binId);
@@ -593,6 +646,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           </div>
           <div class="text-xs text-stone-500 mt-2">${(c.addresses||[]).length} address(es) • ${c.customPrice ? 'Custom: $'+c.customPrice : 'Standard pricing'}</div>
           <div class="text-xs text-[#A3C78C] mt-1">Total spent: $${(c.totalSpent||0).toFixed(2)} • ${(c.jobCount||0)} jobs</div>
+          <div class="text-xs text-stone-400 mt-0.5">Total weight: ${((c.totalWeight||0)/2000).toFixed(2)} tons (${(c.totalWeight||0).toLocaleString()} lbs)</div>
           <button onclick="event.stopPropagation(); deleteCustomer('${c.id}')" class="mt-2 text-xs px-2 py-1 rounded border border-red-800 text-red-300 hover:bg-red-900/50">Delete</button>
         </div>
       `).join('') || '<p class="text-stone-500">No customers yet. Click "+ New Customer" to add one.</p>';
@@ -636,10 +690,11 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         </div>
         <div>
           <label class="text-xs text-stone-400">Job History & Total Spend</label>
-          <div class="text-sm text-[#A3C78C] mt-1 mb-2">Total: $${(c.totalSpent||0).toFixed(2)} across ${(c.jobCount||0)} jobs</div>
+          <div class="text-sm text-[#A3C78C] mt-1 mb-1">Total: $${(c.totalSpent||0).toFixed(2)} across ${(c.jobCount||0)} jobs</div>
+          <div class="text-xs text-stone-400 mb-2">Total weight: ${((c.totalWeight||0)/2000).toFixed(2)} tons (${(c.totalWeight||0).toLocaleString()} lbs)</div>
           <div class="text-xs text-stone-500 space-y-1 max-h-40 overflow-y-auto">
             ${(state.jobs||[]).filter(j => j.clientId === c.id || j.name === c.name).map(j => 
-              `<div class="bg-[#0F1410] p-2 rounded">${j.date || ''} • ${j.package || ''} • $${j.total || 0} • ${j.status || ''}</div>`
+              `<div class="bg-[#0F1410] p-2 rounded">${j.date || ''} • ${j.package || ''} • $${j.total || 0} • ${j.weight ? (j.weight + ' lbs') : 'no weight'} • ${j.status || ''}</div>`
             ).join('') || '<div>No jobs linked yet</div>'}
           </div>
         </div>
@@ -822,6 +877,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         const jobs = (state.jobs || []).filter(j => j.clientId === c.id || j.name === c.name);
         c.jobCount = jobs.length;
         c.totalSpent = jobs.reduce((s, j) => s + (parseFloat(j.total) || 0), 0);
+        c.totalWeight = jobs.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
       });
     }
 
@@ -887,7 +943,9 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       
       Object.assign(job, f);
       saveFees();
+      updateClientSpend();
       renderJobs();
+      renderCustomers();
     }
 
     function calcOverage(jobId) {
@@ -922,6 +980,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const revenue = state.jobs.reduce((s,j) => s + (j.total||0), 0);
       const openBalances = state.customers.reduce((s,c) => s + (c.balance||0), 0);
       const openQuotes = state.quotes.filter(q => q.status === 'Sent' || q.status === 'Followed Up').length;
+      const totalWeightLbs = state.jobs.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
+      const totalWeightTons = (totalWeightLbs / 2000).toFixed(2);
       document.getElementById('reports-content').innerHTML = `
         <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-center">
           <div class="text-2xl font-black text-[#A3C78C]">${totalJobs}</div>
@@ -946,6 +1006,11 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-center">
           <div class="text-2xl font-black text-[#A3C78C]">${state.bins.filter(b=>b.status==='yard').length}/${state.bins.length}</div>
           <div class="text-xs text-stone-400">Bins Available</div>
+        </div>
+        <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-center">
+          <div class="text-2xl font-black text-[#A3C78C]">${totalWeightTons}</div>
+          <div class="text-xs text-stone-400">Total Weight Dumped (tons)</div>
+          <div class="text-xs text-stone-500 mt-1">${totalWeightLbs.toLocaleString()} lbs</div>
         </div>
       `;
     }
