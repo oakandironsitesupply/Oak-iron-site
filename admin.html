@@ -598,6 +598,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         win.document.close();
       }
     }
+
+    function assignBin(jobId, binId) {
       if (!binId) return;
       const job = state.jobs.find(j => String(j.id) === String(jobId));
       const bin = state.bins.find(b => b.id === binId);
