@@ -78,9 +78,34 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             <input id="job-total" type="number" placeholder="Total" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           </div>
           <textarea id="job-notes" rows="2" placeholder="Customer notes (gate code, placement, special instructions...)" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm"></textarea>
+          <div class="grid sm:grid-cols-2 gap-2">
+            <input id="job-pickup" type="date" placeholder="Pickup / end date" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+            <select id="job-material" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+              <option value="">Material type...</option>
+              <option>Mixed debris</option>
+              <option>Roofing</option>
+              <option>Concrete / masonry</option>
+              <option>Yard waste</option>
+              <option>Household junk</option>
+              <option>Other</option>
+            </select>
+          </div>
+          <div class="grid sm:grid-cols-2 gap-2">
+            <select id="job-payment" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+              <option value="Unpaid">Payment: Unpaid</option>
+              <option value="Partial">Payment: Partial</option>
+              <option value="Paid">Payment: Paid</option>
+              <option value="Card on file">Payment: Card on file</option>
+            </select>
+            <input id="job-invoice" placeholder="Invoice # / QB ref" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+          </div>
+          <textarea id="job-recurring" rows="1" placeholder="Recurring / contractor schedule notes" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm"></textarea>
           <button onclick="addJob()" class="px-4 py-2 rounded bg-[#4A633C] text-white text-sm font-bold">Add Job</button>
         </div>
-        <h2 class="font-black text-lg">Jobs / Dispatch</h2>
+        <div class="flex justify-between items-center">
+          <h2 class="font-black text-lg">Jobs / Dispatch</h2>
+          <button onclick="exportToCalendar()" class="text-xs px-3 py-1 rounded border border-[#3B5030] text-[#A3C78C] hover:bg-[#232B21]">Export to Google Calendar</button>
+        </div>
         <div id="jobs-list" class="space-y-3"></div>
       </div>
 
@@ -213,6 +238,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             name: c.Name || c.name,
             phone: c.Phone || c.phone || '',
             email: c.Email || c.email || '',
+            preferredContact: c.PreferredContact || c.preferredContact || 'Phone',
             type: c.Type || c.type || 'Homeowner',
             balance: c.Balance || c.balance || 0,
             customPrice: c.CustomPrice || c.customPrice || null,
@@ -231,6 +257,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           Name: c.name,
           Phone: c.phone || '',
           Email: c.email || '',
+          PreferredContact: c.preferredContact || 'Phone',
           Type: c.type || 'Homeowner',
           Balance: c.balance || 0,
           CustomPrice: c.customPrice,
@@ -265,7 +292,14 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             boards: f.boards || 0,
             boardsFee: f.boardsFee || 0,
             feesTotal: f.feesTotal || 0,
-            scaleReceipt: f.scaleReceipt || null
+            scaleReceipt: f.scaleReceipt || null,
+            pickupDate: f.pickupDate || '',
+            material: f.material || '',
+            paymentStatus: f.paymentStatus || 'Unpaid',
+            invoiceNum: f.invoiceNum || '',
+            recurringNotes: f.recurringNotes || '',
+            overageBilled: f.overageBilled || false,
+            placementPhoto: f.placementPhoto || null
           };
         });
         save();
@@ -366,6 +400,29 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           <input id="ej-date" type="date" value="${j.date||''}" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <input id="ej-total" type="number" value="${j.total||''}" placeholder="Total" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <textarea id="ej-notes" rows="2" placeholder="Notes" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">${j.notes||''}</textarea>
+          <div class="grid sm:grid-cols-2 gap-2">
+            <input id="ej-pickup" type="date" value="${j.pickupDate||''}" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+            <select id="ej-material" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+              <option value="">Material type...</option>
+              <option ${j.material==='Mixed debris'?'selected':''}>Mixed debris</option>
+              <option ${j.material==='Roofing'?'selected':''}>Roofing</option>
+              <option ${j.material==='Concrete / masonry'?'selected':''}>Concrete / masonry</option>
+              <option ${j.material==='Yard waste'?'selected':''}>Yard waste</option>
+              <option ${j.material==='Household junk'?'selected':''}>Household junk</option>
+              <option ${j.material==='Other'?'selected':''}>Other</option>
+            </select>
+          </div>
+          <div class="grid sm:grid-cols-2 gap-2">
+            <select id="ej-payment" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+              <option value="Unpaid" ${j.paymentStatus==='Unpaid'?'selected':''}>Unpaid</option>
+              <option value="Partial" ${j.paymentStatus==='Partial'?'selected':''}>Partial</option>
+              <option value="Paid" ${j.paymentStatus==='Paid'?'selected':''}>Paid</option>
+              <option value="Card on file" ${j.paymentStatus==='Card on file'?'selected':''}>Card on file</option>
+            </select>
+            <input id="ej-invoice" value="${j.invoiceNum||''}" placeholder="Invoice # / QB ref" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+          </div>
+          <textarea id="ej-recurring" rows="1" placeholder="Recurring / contractor schedule notes" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">${j.recurringNotes||''}</textarea>
+          <label class="flex items-center gap-2 text-xs"><input type="checkbox" id="ej-overage-billed" ${j.overageBilled?'checked':''} /> Overage billed / collected</label>
           <div id="contractor-fields" class="${isContractor ? '' : 'hidden'} space-y-2 pt-2 border-t border-[#3B5030]">
             <div class="text-xs font-semibold text-[#A3C78C]">Contractor Custom Pricing</div>
             <input id="ej-contractor-monthly" type="number" value="${f.contractorMonthly||''}" placeholder="Monthly rate ($)" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
@@ -394,9 +451,21 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       j.date = document.getElementById('ej-date').value;
       j.total = parseFloat(document.getElementById('ej-total').value) || 0;
       j.notes = document.getElementById('ej-notes').value;
+      j.pickupDate = document.getElementById('ej-pickup')?.value || '';
+      j.material = document.getElementById('ej-material')?.value || '';
+      j.paymentStatus = document.getElementById('ej-payment')?.value || 'Unpaid';
+      j.invoiceNum = document.getElementById('ej-invoice')?.value || '';
+      j.recurringNotes = document.getElementById('ej-recurring')?.value || '';
+      j.overageBilled = document.getElementById('ej-overage-billed')?.checked || false;
 
       // Save contractor custom pricing to feesStore
       if (!feesStore[id]) feesStore[id] = {};
+      feesStore[id].pickupDate = j.pickupDate;
+      feesStore[id].material = j.material;
+      feesStore[id].paymentStatus = j.paymentStatus;
+      feesStore[id].invoiceNum = j.invoiceNum;
+      feesStore[id].recurringNotes = j.recurringNotes;
+      feesStore[id].overageBilled = j.overageBilled;
       if (j.package === 'Contractor') {
         feesStore[id].contractorMonthly = parseFloat(document.getElementById('ej-contractor-monthly')?.value) || null;
         feesStore[id].contractorSwap = parseFloat(document.getElementById('ej-contractor-swap')?.value) || null;
@@ -416,6 +485,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       renderCompleted();
       updateClientSpend();
       renderCustomers();
+      triggerCalendarSync('job-edited');
     }
 
     async function markComplete(id) {
@@ -440,6 +510,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       renderFleet();
       updateClientSpend();
       renderCustomers();
+      triggerCalendarSync('job-completed');
     }
 
     function renderCompleted() {
@@ -454,9 +525,26 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               <div class="text-xs text-stone-400">${j.package || ''} • ${j.address || ''}</div>
               <div class="text-xs text-stone-500">${j.date || ''} • $${j.total || 0}</div>
               ${j.notes ? `<div class="text-xs text-stone-300 mt-1">${j.notes}</div>` : ''}
-              ${j.scaleReceipt ? `<div class="mt-2"><img src="${j.scaleReceipt}" alt="Scale receipt" class="h-16 w-auto rounded border border-[#3B5030] cursor-pointer" onclick="viewReceipt('${j.id}')" /></div>` : ''}
             </div>
             <button onclick="editJob('${j.id}')" class="text-xs px-3 py-1 rounded border border-[#3B5030] text-stone-300 hover:bg-[#2E382B] shrink-0">Edit</button>
+          </div>
+          <div class="pt-2 border-t border-[#3B5030] space-y-2">
+            <div class="text-xs font-semibold text-stone-400">Scale Sheet / Dump Receipt</div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <input type="file" accept="image/*" onchange="uploadScaleReceipt('${j.id}', this)" class="text-xs file:mr-2 file:px-2 file:py-1 file:rounded file:border-0 file:bg-[#4A633C] file:text-white file:text-xs" />
+              ${j.scaleReceipt ? `
+                <img src="${j.scaleReceipt}" alt="Scale receipt" class="h-16 w-auto rounded border border-[#3B5030] cursor-pointer" onclick="viewReceipt('${j.id}')" />
+                <button onclick="removeScaleReceipt('${j.id}')" class="text-xs px-2 py-1 rounded border border-red-800 text-red-300">Remove</button>
+              ` : '<span class="text-xs text-stone-500">No receipt uploaded</span>'}
+            </div>
+            <div class="text-xs font-semibold text-stone-400 pt-1">Placement Photo</div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <input type="file" accept="image/*" onchange="uploadPlacementPhoto('${j.id}', this)" class="text-xs file:mr-2 file:px-2 file:py-1 file:rounded file:border-0 file:bg-[#4A633C] file:text-white file:text-xs" />
+              ${j.placementPhoto ? `
+                <img src="${j.placementPhoto}" alt="Placement" class="h-16 w-auto rounded border border-[#3B5030] cursor-pointer" onclick="viewPlacement('${j.id}')" />
+                <button onclick="removePlacementPhoto('${j.id}')" class="text-xs px-2 py-1 rounded border border-red-800 text-red-300">Remove</button>
+              ` : '<span class="text-xs text-stone-500">No placement photo</span>'}
+            </div>
           </div>
           ${j.package === 'Contractor' ? `
             <div class="pt-2 border-t border-[#3B5030] text-xs space-y-1">
@@ -504,8 +592,13 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           <div class="flex flex-wrap gap-2 text-xs">
             <span class="px-2 py-1 rounded bg-[#232B21]">${j.status || 'Scheduled'}</span>
             <span class="px-2 py-1 rounded bg-[#232B21]">Bin: ${j.bin || '—'}</span>
-            ${j.overage > 0 ? `<span class="px-2 py-1 rounded bg-red-900/50">Overage: $${j.overage}</span>` : ''}
+            ${j.pickupDate ? `<span class="px-2 py-1 rounded bg-[#232B21]">Pickup: ${j.pickupDate}</span>` : ''}
+            ${j.material ? `<span class="px-2 py-1 rounded bg-[#232B21]">${j.material}</span>` : ''}
+            <span class="px-2 py-1 rounded ${j.paymentStatus==='Paid'?'bg-green-900/50 text-green-300':j.paymentStatus==='Partial'?'bg-yellow-900/50 text-yellow-300':'bg-red-900/50 text-red-300'}">${j.paymentStatus || 'Unpaid'}</span>
+            ${j.invoiceNum ? `<span class="px-2 py-1 rounded bg-[#232B21]">Inv: ${j.invoiceNum}</span>` : ''}
+            ${j.overage > 0 ? `<span class="px-2 py-1 rounded bg-red-900/50">Overage: $${j.overage}${j.overageBilled?' (billed)':''}</span>` : ''}
           </div>
+          ${j.recurringNotes ? `<div class="text-xs text-stone-400 italic">Schedule: ${j.recurringNotes}</div>` : ''}
           <div class="flex flex-wrap items-center gap-2">
             <select onchange="assignBin('${j.id}', this.value)" class="text-xs px-2 py-1 rounded bg-[#232B21] border border-[#3B5030]">
               <option value="">Assign Bin</option>
@@ -538,6 +631,14 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
                 <img src="${j.scaleReceipt}" alt="Scale receipt" class="h-16 w-auto rounded border border-[#3B5030] cursor-pointer" onclick="viewReceipt('${j.id}')" />
                 <button onclick="removeScaleReceipt('${j.id}')" class="text-xs px-2 py-1 rounded border border-red-800 text-red-300">Remove</button>
               ` : '<span class="text-xs text-stone-500">No receipt uploaded</span>'}
+            </div>
+            <div class="text-xs font-semibold text-stone-400 pt-1">Placement Photo</div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <input type="file" accept="image/*" onchange="uploadPlacementPhoto('${j.id}', this)" class="text-xs file:mr-2 file:px-2 file:py-1 file:rounded file:border-0 file:bg-[#4A633C] file:text-white file:text-xs" />
+              ${j.placementPhoto ? `
+                <img src="${j.placementPhoto}" alt="Placement" class="h-16 w-auto rounded border border-[#3B5030] cursor-pointer" onclick="viewPlacement('${j.id}')" />
+                <button onclick="removePlacementPhoto('${j.id}')" class="text-xs px-2 py-1 rounded border border-red-800 text-red-300">Remove</button>
+              ` : '<span class="text-xs text-stone-500">No placement photo</span>'}
             </div>
           </div>
           <div class="flex justify-end pt-2 border-t border-[#3B5030]">
@@ -595,6 +696,49 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const win = window.open();
       if (win) {
         win.document.write('<html><head><title>Scale Receipt</title></head><body style="margin:0;background:#111;display:flex;align-items:center;justify-content:center;min-height:100vh;"><img src="' + job.scaleReceipt + '" style="max-width:100%;max-height:100vh;" /></body></html>');
+        win.document.close();
+      }
+    }
+
+    function uploadPlacementPhoto(jobId, input) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) {
+        alert('Image must be under 5MB');
+        input.value = '';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        if (!feesStore[jobId]) feesStore[jobId] = {};
+        feesStore[jobId].placementPhoto = e.target.result;
+        saveFees();
+        const job = state.jobs.find(j => String(j.id) === String(jobId));
+        if (job) job.placementPhoto = e.target.result;
+        renderJobs();
+        renderCompleted();
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function removePlacementPhoto(jobId) {
+      if (!confirm('Remove the placement photo?')) return;
+      if (feesStore[jobId]) {
+        delete feesStore[jobId].placementPhoto;
+        saveFees();
+      }
+      const job = state.jobs.find(j => String(j.id) === String(jobId));
+      if (job) job.placementPhoto = null;
+      renderJobs();
+      renderCompleted();
+    }
+
+    function viewPlacement(jobId) {
+      const job = state.jobs.find(j => String(j.id) === String(jobId));
+      if (!job || !job.placementPhoto) return;
+      const win = window.open();
+      if (win) {
+        win.document.write('<html><head><title>Placement Photo</title></head><body style="margin:0;background:#111;display:flex;align-items:center;justify-content:center;min-height:100vh;"><img src="' + job.placementPhoto + '" style="max-width:100%;max-height:100vh;" /></body></html>');
         win.document.close();
       }
     }
@@ -662,6 +806,13 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         <div class="grid grid-cols-2 gap-2">
           <div><label class="text-xs text-stone-400">Phone</label><input id="m-phone" value="${c.phone||''}" class="w-full px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-sm" /></div>
           <div><label class="text-xs text-stone-400">Email</label><input id="m-email" value="${c.email||''}" class="w-full px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-sm" /></div>
+        </div>
+        <div><label class="text-xs text-stone-400">Preferred Contact</label>
+          <select id="m-contact" class="w-full px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+            <option ${c.preferredContact==='Phone'?'selected':''}>Phone</option>
+            <option ${c.preferredContact==='Text'?'selected':''}>Text</option>
+            <option ${c.preferredContact==='Email'?'selected':''}>Email</option>
+          </select>
         </div>
         <div class="grid grid-cols-2 gap-2">
           <div><label class="text-xs text-stone-400">Type</label>
@@ -732,6 +883,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       if (!c) return;
       c.phone = document.getElementById('m-phone').value;
       c.email = document.getElementById('m-email').value;
+      c.preferredContact = document.getElementById('m-contact')?.value || 'Phone';
       c.type = document.getElementById('m-type').value;
       c.customPrice = parseFloat(document.getElementById('m-price').value) || null;
       c.balance = parseFloat(document.getElementById('m-balance').value) || 0;
@@ -912,6 +1064,11 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           if (!feesStore[data[0].id]) feesStore[data[0].id] = {};
           if (clientId) feesStore[data[0].id].clientId = clientId;
           if (notes) feesStore[data[0].id].notes = notes;
+          feesStore[data[0].id].pickupDate = document.getElementById("job-pickup")?.value || '';
+          feesStore[data[0].id].material = document.getElementById("job-material")?.value || '';
+          feesStore[data[0].id].paymentStatus = document.getElementById("job-payment")?.value || 'Unpaid';
+          feesStore[data[0].id].invoiceNum = document.getElementById("job-invoice")?.value || '';
+          feesStore[data[0].id].recurringNotes = document.getElementById("job-recurring")?.value || '';
           saveFees();
         }
         document.getElementById("job-name").value = "";
@@ -919,7 +1076,13 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         document.getElementById("job-address").value = "";
         document.getElementById("job-total").value = "";
         if (document.getElementById("job-notes")) document.getElementById("job-notes").value = "";
+        if (document.getElementById("job-pickup")) document.getElementById("job-pickup").value = "";
+        if (document.getElementById("job-material")) document.getElementById("job-material").value = "";
+        if (document.getElementById("job-payment")) document.getElementById("job-payment").value = "Unpaid";
+        if (document.getElementById("job-invoice")) document.getElementById("job-invoice").value = "";
+        if (document.getElementById("job-recurring")) document.getElementById("job-recurring").value = "";
         await loadBookings();
+        triggerCalendarSync('job-created');
         alert("Job created");
       } catch(e) {
         console.error(e);
@@ -975,6 +1138,91 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         renderJobs(); 
       }
       alert(`Weight Overage: $${overageFee}\nExtra Days: $${daysFee}\nDriveway Boards: $${boardsFee}\n\nTotal Fees: $${total}`);
+    }
+
+    const WEBHOOK_URL = 'https://grok.com/webhook/automation/76f048ea-dffd-4dd8-8ef8-4474e318792e';
+    const WEBHOOK_SECRET = 'whsec_1lN6Hsc4Ef67JJzw0zUKtoj+8feXlpfr19JuWqgX4jo=';
+
+    async function triggerCalendarSync(reason) {
+      try {
+        const body = JSON.stringify({ source: 'oak-iron-crm', reason: reason || 'job-changed', ts: Date.now() });
+        const webhookId = 'msg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+        const timestamp = Math.floor(Date.now() / 1000).toString();
+        const secretB64 = WEBHOOK_SECRET.replace(/^whsec_/, '');
+        const keyBytes = Uint8Array.from(atob(secretB64), c => c.charCodeAt(0));
+        const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+        const toSign = webhookId + '.' + timestamp + '.' + body;
+        const sigBuf = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(toSign));
+        const sig = btoa(String.fromCharCode(...new Uint8Array(sigBuf)));
+        await fetch(WEBHOOK_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'webhook-id': webhookId,
+            'webhook-timestamp': timestamp,
+            'webhook-signature': 'v1,' + sig
+          },
+          body: body
+        });
+      } catch (e) {
+        console.log('Calendar sync trigger failed', e);
+      }
+    }
+
+    function exportToCalendar() {
+      const jobs = state.jobs || [];
+      if (!jobs.length) { alert('No jobs to export'); return; }
+      const lines = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Oak & Iron//CRM//EN','CALSCALE:GREGORIAN'];
+      const now = new Date().toISOString().replace(/[-:]/g,'').split('.')[0] + 'Z';
+      jobs.forEach(j => {
+        const titleBase = (j.name || 'Job') + (j.bin && j.bin !== '—' ? ' • ' + j.bin : '');
+        const daysOut = j.date ? Math.max(0, Math.floor((Date.now() - new Date(j.date).getTime()) / 86400000)) : 0;
+        const desc = [
+          'Package: ' + (j.package || ''),
+          'Address: ' + (j.address || ''),
+          'Phone: ' + (j.phone || ''),
+          'Bin: ' + (j.bin || '—'),
+          'Days on site: ' + daysOut,
+          'Material: ' + (j.material || ''),
+          'Payment: ' + (j.paymentStatus || ''),
+          'Notes: ' + (j.notes || ''),
+          j.recurringNotes ? 'Schedule: ' + j.recurringNotes : ''
+        ].filter(Boolean).join('\n');
+        // Delivery event
+        if (j.date) {
+          const d = j.date.replace(/-/g,'');
+          lines.push('BEGIN:VEVENT');
+          lines.push('UID:oi-del-' + j.id + '@oakandiron');
+          lines.push('DTSTAMP:' + now);
+          lines.push('DTSTART;VALUE=DATE:' + d);
+          lines.push('DTEND;VALUE=DATE:' + d);
+          lines.push('SUMMARY:Drop: ' + titleBase);
+          lines.push('DESCRIPTION:' + desc.replace(/\n/g,'\\n'));
+          lines.push('LOCATION:' + (j.address || ''));
+          lines.push('END:VEVENT');
+        }
+        // Pickup event
+        if (j.pickupDate) {
+          const p = j.pickupDate.replace(/-/g,'');
+          lines.push('BEGIN:VEVENT');
+          lines.push('UID:oi-pick-' + j.id + '@oakandiron');
+          lines.push('DTSTAMP:' + now);
+          lines.push('DTSTART;VALUE=DATE:' + p);
+          lines.push('DTEND;VALUE=DATE:' + p);
+          lines.push('SUMMARY:Pickup: ' + titleBase);
+          lines.push('DESCRIPTION:' + desc.replace(/\n/g,'\\n'));
+          lines.push('LOCATION:' + (j.address || ''));
+          lines.push('END:VEVENT');
+        }
+      });
+      lines.push('END:VCALENDAR');
+      const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'Oak-Iron-Jobs.ics';
+      a.click();
+      URL.revokeObjectURL(a.href);
+      alert('Calendar file downloaded. Open it and import into Google Calendar (Settings → Import).');
     }
 
     function renderReports() {
