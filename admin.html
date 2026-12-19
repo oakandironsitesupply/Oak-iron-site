@@ -302,11 +302,22 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     async function freeBinEarly(id) {
       const bin = state.bins.find(b => b.id === id);
       if (!bin) return;
+      // Clear bin from any job that has it assigned
+      const linkedJob = state.jobs.find(j => j.bin === id);
+      if (linkedJob) {
+        if (feesStore[linkedJob.id]) {
+          feesStore[linkedJob.id].bin = '—';
+          saveFees();
+        }
+        linkedJob.bin = '—';
+      }
       bin.status = 'yard';
       bin.jobId = null;
+      bin.jobName = null;
       save();
       await updateBinStatus(id, 'yard', null);
       renderFleet();
+      renderJobs();
       alert(id + ' marked available');
     }
 
@@ -337,13 +348,15 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     function editJob(id) {
       const j = state.jobs.find(x => String(x.id) === String(id));
       if (!j) return;
+      const isContractor = (j.package || '').toLowerCase() === 'contractor';
+      const f = feesStore[j.id] || {};
       document.getElementById('modal-name').textContent = 'Edit Job';
       document.getElementById('modal-body').innerHTML = `
         <div class="space-y-2">
           <input id="ej-name" value="${j.name||''}" placeholder="Name" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <input id="ej-phone" value="${j.phone||''}" placeholder="Phone" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <input id="ej-address" value="${j.address||''}" placeholder="Address" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
-          <select id="ej-package" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+          <select id="ej-package" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" onchange="toggleContractorFields()">
             <option ${j.package==='Weekend Warrior'?'selected':''}>Weekend Warrior</option>
             <option ${j.package==='Standard 5-Day'?'selected':''}>Standard 5-Day</option>
             <option ${j.package==='Extended 10-Day'?'selected':''}>Extended 10-Day</option>
@@ -352,10 +365,22 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           <input id="ej-date" type="date" value="${j.date||''}" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <input id="ej-total" type="number" value="${j.total||''}" placeholder="Total" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <textarea id="ej-notes" rows="2" placeholder="Notes" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">${j.notes||''}</textarea>
+          <div id="contractor-fields" class="${isContractor ? '' : 'hidden'} space-y-2 pt-2 border-t border-[#3B5030]">
+            <div class="text-xs font-semibold text-[#A3C78C]">Contractor Custom Pricing</div>
+            <input id="ej-contractor-monthly" type="number" value="${f.contractorMonthly||''}" placeholder="Monthly rate ($)" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+            <input id="ej-contractor-swap" type="number" value="${f.contractorSwap||''}" placeholder="Swap / exchange rate ($)" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+            <textarea id="ej-contractor-notes" rows="2" placeholder="Contractor pricing notes" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">${f.contractorNotes||''}</textarea>
+          </div>
           <button onclick="saveJobEdit('${j.id}')" class="w-full py-2 rounded bg-[#4A633C] text-white font-bold text-sm">Save Changes</button>
         </div>
       `;
       document.getElementById('cust-modal').classList.remove('hidden');
+    }
+
+    function toggleContractorFields() {
+      const pkg = document.getElementById('ej-package').value;
+      const box = document.getElementById('contractor-fields');
+      if (box) box.classList.toggle('hidden', pkg !== 'Contractor');
     }
 
     async function saveJobEdit(id) {
@@ -368,6 +393,16 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       j.date = document.getElementById('ej-date').value;
       j.total = parseFloat(document.getElementById('ej-total').value) || 0;
       j.notes = document.getElementById('ej-notes').value;
+
+      // Save contractor custom pricing to feesStore
+      if (!feesStore[id]) feesStore[id] = {};
+      if (j.package === 'Contractor') {
+        feesStore[id].contractorMonthly = parseFloat(document.getElementById('ej-contractor-monthly')?.value) || null;
+        feesStore[id].contractorSwap = parseFloat(document.getElementById('ej-contractor-swap')?.value) || null;
+        feesStore[id].contractorNotes = document.getElementById('ej-contractor-notes')?.value || '';
+      }
+      saveFees();
+
       try {
         await sb.from('Bookings').update({
           Name: j.name, Phone: j.phone, Address: j.address,
@@ -377,6 +412,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       save();
       closeModal();
       renderJobs();
+      renderCompleted();
       updateClientSpend();
       renderCustomers();
     }
@@ -391,6 +427,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       if (job && job.bin && job.bin !== '—') {
         const bin = state.bins.find(b => b.id === job.bin);
         if (bin) { bin.status = 'yard'; bin.jobId = null; bin.jobName = null; }
+        if (feesStore[job.id]) {
+          feesStore[job.id].bin = '—';
+          saveFees();
+        }
         job.bin = '—';
       }
       save();
@@ -406,11 +446,24 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       if (!el) return;
       const done = state.jobs.filter(j => (j.status || '').toLowerCase() === 'complete' || (j.status || '').toLowerCase() === 'completed');
       el.innerHTML = done.map(j => `
-        <div class="bg-[#1A2018] p-3 rounded-xl border border-[#3B5030] text-sm opacity-80">
-          <div class="font-bold">${j.name}</div>
-          <div class="text-xs text-stone-400">${j.package || ''} • ${j.address || ''}</div>
-          <div class="text-xs text-stone-500">${j.date || ''} • $${j.total || 0}</div>
-          ${j.notes ? `<div class="text-xs text-stone-300 mt-1">${j.notes}</div>` : ''}
+        <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-sm space-y-2">
+          <div class="flex justify-between items-start gap-4">
+            <div class="min-w-0">
+              <div class="font-bold">${j.name}</div>
+              <div class="text-xs text-stone-400">${j.package || ''} • ${j.address || ''}</div>
+              <div class="text-xs text-stone-500">${j.date || ''} • $${j.total || 0}</div>
+              ${j.notes ? `<div class="text-xs text-stone-300 mt-1">${j.notes}</div>` : ''}
+            </div>
+            <button onclick="editJob('${j.id}')" class="text-xs px-3 py-1 rounded border border-[#3B5030] text-stone-300 hover:bg-[#2E382B] shrink-0">Edit</button>
+          </div>
+          ${j.package === 'Contractor' ? `
+            <div class="pt-2 border-t border-[#3B5030] text-xs space-y-1">
+              <div class="font-semibold text-[#A3C78C]">Contractor Pricing</div>
+              <div>Monthly Rate: $${feesStore[j.id]?.contractorMonthly || '—'}</div>
+              <div>Swap Rate: $${feesStore[j.id]?.contractorSwap || '—'}</div>
+              <div>Custom Notes: ${feesStore[j.id]?.contractorNotes || '—'}</div>
+            </div>
+          ` : ''}
         </div>
       `).join('') || '<p class="text-stone-500 text-sm">No completed jobs yet.</p>';
     }
