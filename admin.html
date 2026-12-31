@@ -387,6 +387,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       if (typeof v === 'object') return [v.street, v.city, v.state, v.zip].filter(Boolean).join(', ');
       return String(v);
     }
+    function customerFirstJobSite(c) {
+      const first = c && Array.isArray(c.addresses) ? c.addresses[0] : null;
+      return first && first.street ? String(first.street).trim() : '';
+    }
     function customerAddressHtml(v) {
       return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
     }
@@ -402,7 +406,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         balance: c.Balance || c.balance || 0,
         customPrice: c['Custom price'] ?? c.CustomPrice ?? c.customPrice ?? null,
         addresses: c.Addresses || c.addresses || [],
-        billingAddress: customerBillingText(c.BillingAddress ?? c.billingAddress ?? ''),
+        billingSameAsJobSite: c.BillingSameAsJobSite === true,
+        billingAddress: c.BillingSameAsJobSite === true
+          ? customerFirstJobSite({ addresses: c.Addresses || c.addresses || [] })
+          : customerBillingText(c.BillingAddress ?? c.billingAddress ?? ''),
         notes: c.Notes || c.notes || ''
       };
     }
@@ -463,16 +470,30 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           const l = state.customers.find(c => c && sameCustomer(c, d)) || localCustomers.find(c => c && sameCustomer(c, d));
           if (!l) continue;
           const localBilling = customerBillingText(l.billingAddress);
+          const localSame = l.billingSameAsJobSite === true;
+          const hasLocalFlag = typeof l.billingSameAsJobSite === 'boolean';
           const needsSync = l.billingAddressPending
-            ? localBilling !== d.billingAddress
+            ? (localBilling !== d.billingAddress || (hasLocalFlag && localSame !== d.billingSameAsJobSite))
             : (!d.billingAddress && !!localBilling);
           if (!needsSync) continue;
           if (!billingChanged) backupLocalState('before billing address merge');
           billingChanged = true;
           d.billingAddress = localBilling;
+          const changes = { BillingAddress: localBilling };
+          if (hasLocalFlag && l.billingAddressPending) {
+            d.billingSameAsJobSite = localSame;
+            changes.BillingSameAsJobSite = localSame;
+            if (localSame) {
+              d.addresses = Array.isArray(l.addresses) ? l.addresses.map(a => ({ ...a })) : [];
+              changes.Addresses = d.addresses;
+            }
+          } else if (d.billingSameAsJobSite) {
+            d.billingSameAsJobSite = false;
+            changes.BillingSameAsJobSite = false;
+          }
           try {
             const { data: updated, error: billingError } = await sb.from('Customers')
-              .update({ BillingAddress: localBilling }).eq('id', d.id).select('id');
+              .update(changes).eq('id', d.id).select('id');
             if (billingError) throw billingError;
             if (!updated || !updated.length) throw new Error('Billing address was not saved');
           } catch (e) {
@@ -573,6 +594,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       };
       // Older local records may not have this field. Do not clear the database value for those.
       if (c.billingAddress !== undefined && c.billingAddress !== null) row.BillingAddress = customerBillingText(c.billingAddress);
+      if (typeof c.billingSameAsJobSite === 'boolean') {
+        row.BillingSameAsJobSite = c.billingSameAsJobSite;
+        if (c.billingSameAsJobSite) row.BillingAddress = customerFirstJobSite(c);
+      }
       return row;
     }
 
@@ -581,7 +606,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         const row = customerRow(c);
         const { error } = await sb.from('Customers').upsert(row, { onConflict: 'id' });
         if (error) throw error;
-        if (c.billingAddressPending && row.BillingAddress === customerBillingText(c.billingAddress)) {
+        if (c.billingAddressPending && row.BillingAddress === customerBillingText(c.billingAddress) &&
+          (row.BillingSameAsJobSite === undefined || row.BillingSameAsJobSite === (c.billingSameAsJobSite === true))) {
           delete c.billingAddressPending;
           try { save(); } catch (e) { console.error('Local customer save failed', e); }
         }
@@ -1363,6 +1389,26 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       if (!c) return;
       document.getElementById('modal-name').textContent = c.name;
       document.getElementById('modal-body').innerHTML = `
+        <div id="m-job-sites">
+          <label class="text-sm font-bold text-stone-200">Job Site Addresses & Placement Notes</label>
+          <div id="addr-list" class="space-y-2 mt-1" oninput="syncBillingAddress()">
+            ${((c.addresses && c.addresses.length) ? c.addresses : [{ street: '', notes: '' }]).map((a,i) => `
+              <div class="bg-[#0F1410] p-2 rounded border border-[#3B5030]">
+                <input value="${customerAddressHtml(a.street||'')}" placeholder="Job Site Address" aria-label="Job Site Address ${i+1}" class="w-full text-sm px-2 py-2 rounded bg-[#1A2018] border border-[#3B5030] mb-1" data-idx="${i}" data-field="street" />
+                <input value="${customerAddressHtml(a.notes||'')}" placeholder="Gate code, placement notes..." class="w-full text-xs px-2 py-1 rounded bg-[#1A2018] border border-[#3B5030]" data-idx="${i}" data-field="notes" />
+              </div>
+            `).join('')}
+          </div>
+          <button type="button" id="m-add-job-site" onclick="addAddress('${c.id}')" class="mt-2 w-full text-sm px-3 py-2 rounded border border-[#4A633C] text-[#A3C78C]">+ Add Job Site Address</button>
+        </div>
+        <div id="m-billing-section" class="mt-3 mb-3">
+          <label for="m-billing" class="text-sm font-bold text-stone-200">Billing Address</label>
+          <label for="m-billing-same" class="flex items-center gap-2 py-2 text-sm text-stone-200 cursor-pointer">
+            <input type="checkbox" id="m-billing-same" onchange="syncBillingAddress()" ${c.billingSameAsJobSite === true ? 'checked' : ''} style="width:20px;height:20px;accent-color:#A3C78C;flex:none" />
+            Billing address same as job site
+          </label>
+          <textarea id="m-billing" rows="2" autocomplete="billing street-address" placeholder="Street, city, state, ZIP" class="w-full px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-sm" ${c.billingSameAsJobSite === true ? 'readonly' : ''}>${customerAddressHtml(c.billingSameAsJobSite === true ? customerFirstJobSite(c) : customerBillingText(c.billingAddress))}</textarea>
+        </div>
         <div class="grid grid-cols-2 gap-2">
           <div><label class="text-xs text-stone-400">Phone</label><input id="m-phone" value="${c.phone||''}" class="w-full px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-sm" /></div>
           <div><label class="text-xs text-stone-400">Email</label><input id="m-email" value="${c.email||''}" class="w-full px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-sm" /></div>
@@ -1390,25 +1436,6 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           <input id="m-balance" type="number" step="0.01" value="${c.balance||0}" class="w-full px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
         </div>
         <div>
-          <label class="text-xs text-stone-400">Job Site Addresses & Placement Notes</label>
-          <div id="addr-list" class="space-y-2 mt-1">
-            ${(c.addresses||[]).map((a,i) => `
-              <div class="bg-[#0F1410] p-2 rounded border border-[#3B5030]">
-                <input value="${a.street||''}" placeholder="Job Site Address" aria-label="Job Site Address ${i+1}" class="w-full text-xs px-2 py-1 rounded bg-[#1A2018] border border-[#3B5030] mb-1" data-idx="${i}" data-field="street" />
-                <input value="${a.notes||''}" placeholder="Gate code, placement notes..." class="w-full text-xs px-2 py-1 rounded bg-[#1A2018] border border-[#3B5030]" data-idx="${i}" data-field="notes" />
-              </div>
-            `).join('')}
-          </div>
-          <button onclick="addAddress('${c.id}')" class="mt-2 text-xs px-3 py-1 rounded border border-[#3B5030]">+ Add Job Site Address</button>
-        </div>
-        <div>
-          <div class="flex justify-between items-center gap-2 mb-1">
-            <label for="m-billing" class="text-xs text-stone-400">Billing Address</label>
-            <button type="button" id="m-billing-same" onclick="useJobSiteAsBilling()" class="text-xs px-2 py-1 rounded border border-[#3B5030] text-[#A3C78C]">Same as job site</button>
-          </div>
-          <textarea id="m-billing" rows="2" autocomplete="billing street-address" placeholder="Street, city, state, ZIP" class="w-full px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-sm">${customerAddressHtml(customerBillingText(c.billingAddress))}</textarea>
-        </div>
-        <div>
           <label class="text-xs text-stone-400">Job History & Total Spend</label>
           <div class="text-sm text-[#A3C78C] mt-1 mb-1">Total: $${(c.totalSpent||0).toFixed(2)} across ${(c.jobCount||0)} jobs</div>
           <div class="text-xs text-stone-400 mb-2">Total weight: ${((c.totalWeight||0)/2000).toFixed(2)} tons (${(c.totalWeight||0).toLocaleString()} lbs)</div>
@@ -1420,6 +1447,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         </div>
         <button onclick="saveCustomer('${c.id}')" class="w-full py-2 rounded bg-[#4A633C] text-white font-bold text-sm">Save Changes</button>
       `;
+      syncBillingAddress();
       document.getElementById('cust-modal').classList.remove('hidden');
     }
 
@@ -1437,10 +1465,16 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       openCustomer(id);
     }
 
-    function useJobSiteAsBilling() {
-      const first = Array.from(document.querySelectorAll('#addr-list input[data-field="street"]')).find(inp => inp.value.trim());
-      if (!first) return alert('Add a job site address first, or type a billing address.');
-      document.getElementById('m-billing').value = first.value.trim();
+    function syncBillingAddress() {
+      const same = document.getElementById('m-billing-same');
+      const billing = document.getElementById('m-billing');
+      if (!same || !billing) return;
+      billing.readOnly = same.checked;
+      billing.style.opacity = same.checked ? '0.8' : '';
+      if (same.checked) {
+        const first = document.querySelector('#addr-list input[data-field="street"]');
+        billing.value = first ? first.value.trim() : '';
+      }
     }
 
     function addAddress(id) {
@@ -1450,7 +1484,11 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const ids = ['m-phone','m-email','m-contact','m-type','m-price','m-balance','m-billing'];
       const draft = {};
       ids.forEach(k => { const el = document.getElementById(k); if (el) draft[k] = el.value; });
+      const sameEl = document.getElementById('m-billing-same');
+      const draftSame = sameEl ? sameEl.checked : (c.billingSameAsJobSite === true);
       const draftAddresses = Array.from(document.querySelectorAll('#addr-list input')).map(inp => ({ idx: inp.dataset.idx, field: inp.dataset.field, value: inp.value }));
+      // The first visible field for a customer with no addresses has not been stored yet.
+      if (!c.addresses.length && draftAddresses.length) c.addresses.push({ street: '', notes: '' });
       c.addresses.push({ street: '', notes: '' });
       save();
       openCustomer(id);
@@ -1459,6 +1497,9 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         const inp = Array.from(document.querySelectorAll('#addr-list input')).find(el => el.dataset.idx === a.idx && el.dataset.field === a.field);
         if (inp) inp.value = a.value;
       });
+      const restoredSame = document.getElementById('m-billing-same');
+      if (restoredSame) restoredSame.checked = draftSame;
+      syncBillingAddress();
     }
 
     function saveCustomer(id) {
@@ -1470,20 +1511,28 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       c.type = document.getElementById('m-type').value;
       c.customPrice = parseFloat(document.getElementById('m-price').value) || null;
       c.balance = parseFloat(document.getElementById('m-balance').value) || 0;
-      const billing = document.getElementById('m-billing');
-      if (billing) {
-        const value = billing.value.trim();
-        if (value !== customerBillingText(c.billingAddress)) {
-          backupLocalState('before billing address change');
-          c.billingAddress = value;
-          c.billingAddressPending = true;
-        }
+      if (!Array.isArray(c.addresses)) c.addresses = [];
+      const addressInputs = Array.from(document.querySelectorAll('#addr-list input'));
+      if (!c.addresses.length && addressInputs.some(inp => inp.value.trim())) {
+        c.addresses.push({ street: '', notes: '' });
       }
-      document.querySelectorAll('#addr-list input').forEach(inp => {
+      addressInputs.forEach(inp => {
         const idx = +inp.dataset.idx;
         const field = inp.dataset.field;
         if (c.addresses[idx]) c.addresses[idx][field] = inp.value;
       });
+      const billing = document.getElementById('m-billing');
+      if (billing) {
+        const sameEl = document.getElementById('m-billing-same');
+        const same = sameEl ? sameEl.checked : (c.billingSameAsJobSite === true);
+        const value = same ? customerFirstJobSite(c) : billing.value.trim();
+        if (value !== customerBillingText(c.billingAddress) || same !== (c.billingSameAsJobSite === true)) {
+          backupLocalState('before billing address change');
+          c.billingAddress = value;
+          c.billingSameAsJobSite = same;
+          c.billingAddressPending = true;
+        }
+      }
       save();
       saveCustomerToDb(c);
       closeModal();
@@ -2163,7 +2212,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
     let modalSnapshot = '';
     function modalValues() {
-      return JSON.stringify(Array.from($('modal-body').querySelectorAll('input,select,textarea')).map(e => e.value));
+      return JSON.stringify(Array.from($('modal-body').querySelectorAll('input,select,textarea')).map(e => e.type === 'checkbox' ? [e.value, e.checked] : e.value));
     }
     function rememberCustomerModal() { modalSnapshot = modalValues(); }
     function customerModalDirty() { return modalSnapshot !== modalValues(); }
