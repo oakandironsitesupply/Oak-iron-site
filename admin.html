@@ -39,6 +39,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         <div class="flex gap-2 flex-wrap">
           <button onclick="switchTab('fleet')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Fleet</button>
           <button onclick="switchTab('jobs')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Jobs</button>
+          <button onclick="switchTab('junk')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Junk Removal</button>
           <button onclick="switchTab('completed')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Completed</button>
           <button onclick="switchTab('customers')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Customers</button>
           <button onclick="switchTab('firewood')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Firewood</button>
@@ -120,6 +121,78 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         <h2 class="font-black text-lg">Completed Jobs</h2>
         <p class="text-xs text-stone-400">These jobs are finished. Customer profiles and totals stay intact.</p>
         <div id="completed-list" class="space-y-3"></div>
+      </div>
+
+      <!-- JUNK REMOVAL -->
+      <div id="tab-junk" class="hidden space-y-4">
+        <div class="flex justify-between items-center gap-2 flex-wrap">
+          <h2 class="font-black text-lg">Junk Removal</h2>
+          <button type="button" onclick="openJunkForm()" class="px-3 py-1 rounded bg-[#4A633C] text-white text-sm font-bold">+ New Junk Removal Job</button>
+        </div>
+        <div id="junk-stats" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+        <p id="junk-status" class="hidden text-xs text-red-400" role="alert"></p>
+        <div id="junk-form" class="hidden bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-3">
+          <div class="flex justify-between items-center">
+            <h3 id="junk-form-title" class="font-bold">New Junk Removal Job</h3>
+            <button type="button" onclick="closeJunkForm()" class="text-stone-400 text-xl leading-none">&times;</button>
+          </div>
+          <div>
+            <label for="junk-customer" class="text-xs text-stone-400">Customer</label>
+            <select id="junk-customer" onchange="junkCustomerPicked()" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm"></select>
+          </div>
+          <div class="grid sm:grid-cols-2 gap-2">
+            <input id="junk-name" placeholder="Customer name" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+            <input id="junk-phone" placeholder="Phone" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+          </div>
+          <div>
+            <label for="junk-address" class="text-xs text-stone-400">Job Site Address</label>
+            <select id="junk-site-pick" onchange="junkSitePicked()" class="hidden w-full mb-1 px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm"></select>
+            <input id="junk-address" placeholder="Job Site Address" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div><label for="junk-date" class="text-xs text-stone-400">Date</label>
+              <input id="junk-date" type="date" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" /></div>
+            <div><label for="junk-price" class="text-xs text-stone-400">Price ($)</label>
+              <input id="junk-price" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Price" oninput="junkPaymentChanged()" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" /></div>
+          </div>
+          <div><label for="junk-desc" class="text-xs text-stone-400">Items to Remove</label>
+            <textarea id="junk-desc" rows="2" placeholder="Couch, mattress, bags of trash..." class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm"></textarea></div>
+          <div class="grid grid-cols-2 gap-2">
+            <div><label for="junk-job-status" class="text-xs text-stone-400">Status</label>
+              <select id="junk-job-status" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+                <option>Scheduled</option><option>Complete</option><option>Cancelled</option>
+              </select></div>
+            <div><label for="junk-payment" class="text-xs text-stone-400">Payment</label>
+              <select id="junk-payment" onchange="junkPaymentChanged()" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+                <option>Unpaid</option><option>Partial</option><option>Paid</option>
+              </select></div>
+          </div>
+          <div><label for="junk-paid" class="text-xs text-stone-400">Amount Paid ($)</label>
+            <input id="junk-paid" type="number" inputmode="decimal" min="0" step="0.01" value="0" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" /></div>
+          <div><label for="junk-weight" class="text-xs text-stone-400">Weight Dumped (optional, counts toward tonnage)</label>
+            <div class="flex gap-2 min-w-0">
+              <input id="junk-weight" type="number" inputmode="decimal" min="0" step="any" placeholder="Enter lbs" class="flex-1 min-w-0 w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+              <select id="junk-weight-unit" aria-label="Weight unit" class="shrink-0 px-2 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+                <option value="lbs">Pounds (lbs)</option>
+                <option value="tons">Tons (2,000 lbs)</option>
+              </select>
+            </div>
+          </div>
+          <div><label for="junk-notes" class="text-xs text-stone-400">Notes</label>
+            <textarea id="junk-notes" rows="2" placeholder="Notes" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm"></textarea></div>
+          <p id="junk-error" class="hidden text-xs text-red-400" role="alert"></p>
+          <div class="flex gap-2">
+            <button type="button" id="junk-save" onclick="saveJunkJob()" class="flex-1 py-2 rounded bg-[#4A633C] text-white font-bold text-sm">Save Junk Removal Job</button>
+            <button type="button" onclick="closeJunkForm()" class="px-4 py-2 rounded border border-[#3B5030] text-sm">Cancel</button>
+          </div>
+        </div>
+        <div class="flex gap-2 flex-wrap text-xs">
+          <button type="button" data-junk-filter="open" onclick="setJunkFilter('open')" class="px-3 py-1 rounded border border-[#3B5030]">Scheduled</button>
+          <button type="button" data-junk-filter="complete" onclick="setJunkFilter('complete')" class="px-3 py-1 rounded border border-[#3B5030]">Complete</button>
+          <button type="button" data-junk-filter="cancelled" onclick="setJunkFilter('cancelled')" class="px-3 py-1 rounded border border-[#3B5030]">Cancelled</button>
+          <button type="button" data-junk-filter="all" onclick="setJunkFilter('all')" class="px-3 py-1 rounded border border-[#3B5030]">All</button>
+        </div>
+        <div id="junk-list" class="space-y-3"></div>
       </div>
 
       <!-- CUSTOMERS -->
@@ -218,6 +291,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       <!-- REPORTS -->
       <div id="tab-reports" class="hidden space-y-4">
         <h2 class="font-black text-lg">Reports</h2>
+        <div id="period-reports" class="space-y-4"></div>
         <div id="reports-content" class="grid sm:grid-cols-3 gap-4"></div>
       </div>
     </div>
@@ -371,7 +445,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     function checkPw() {}
 
     function switchTab(t) {
-      ['fleet','jobs','customers','firewood','quotes','messages','reports','completed'].forEach(id => {
+      ['fleet','jobs','junk','customers','firewood','quotes','messages','reports','completed'].forEach(id => {
         document.getElementById('tab-'+id).classList.add('hidden');
       });
       document.getElementById('tab-'+t).classList.remove('hidden');
@@ -1114,7 +1188,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
 
     function weightTotalsCard(extraClass) {
-      const jobs = (state.jobs || []).filter(j => !['cancelled', 'canceled'].includes(normalizedJobStatus(j)));
+      const jobs = (state.jobs || []).filter(j => !['cancelled', 'canceled'].includes(normalizedJobStatus(j)))
+        .concat(junkActive().map(j => ({ weight: j.weight_lbs || 0, status: j.status, date: String(j.job_date || '').slice(0, 10), pickupDate: '' })));
       const now = new Date();
       const year = String(now.getFullYear());
       const month = year + '-' + String(now.getMonth() + 1).padStart(2, '0');
@@ -1135,7 +1210,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           '<div class="text-xs text-stone-500 mt-1">' + allLbs.toLocaleString() + ' lbs</div>' +
         '</div>' +
         '<div class="mt-2 text-xs text-stone-500" data-month-tons>This month: ' + (monthLbs / 2000).toFixed(2) + ' tons (' + monthLbs.toLocaleString() + ' lbs)</div>' +
-        '<div class="text-xs text-stone-500">Excludes cancelled jobs</div>' +
+        '<div class="text-xs text-stone-500">Dumpster and junk removal • excludes cancelled jobs</div>' +
         (missing ? '<div class="text-xs text-yellow-300 mt-2">' + missing + ' completed job' + (missing === 1 ? '' : 's') + ' without a weight. Add it under Completed.</div>' : '') +
       '</div>';
     }
@@ -1907,6 +1982,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
 
     function renderReports() {
+      try { renderPeriodReports(); } catch (e) { console.error('Period reports failed', e); }
       const totalJobs = state.jobs.length;
       const revenue = state.jobs.reduce((s,j) => s + (j.total||0), 0);
       const openBalances = state.customers.reduce((s,c) => s + (c.balance||0), 0);
@@ -1985,8 +2061,9 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const now = today();
       const dumpster = sum((state.jobs || []).filter(j => !cancelled(j)), j => num(j.total));
       const firewood = sum(sales, s => num(s.total));
+      const junk = sum(junkActive(), j => num(j.price));
       return {
-        dumpster, firewood,
+        dumpster, firewood, junk,
         month: sum(sales.filter(s => String(s.sale_date || '').slice(0,7) === now.slice(0,7)), s => num(s.total)),
         year: sum(sales.filter(s => String(s.sale_date || '').slice(0,4) === now.slice(0,4)), s => num(s.total)),
         unpaid: sum(sales, due)
@@ -1995,8 +2072,9 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     function summaryCards() {
       const t = totals();
       const pending = signedIn ? 'Firewood not loaded' : 'Sign in under Firewood';
-      return card('Overall Sales', ready ? money(t.dumpster+t.firewood) : 'Pending', ready ? 'Dumpsters and firewood' : pending)
+      return card('Overall Sales', ready ? money(t.dumpster+t.firewood+t.junk) : 'Pending', ready ? 'Dumpsters, junk removal, and firewood' : pending)
         + card('Dumpster Sales', money(t.dumpster), 'Excludes cancelled jobs')
+        + card('Junk Removal Sales', money(t.junk), 'Excludes cancelled jobs')
         + card('Firewood Sales', ready ? money(t.firewood) : 'Pending', ready ? `${sales.length} sale${sales.length === 1 ? '' : 's'}` : pending)
         + card('Firewood This Month', ready ? money(t.month) : 'Pending', ready ? `${money(t.year)} this year` : '')
         + card('Firewood Unpaid', ready ? money(t.unpaid) : 'Pending', '', ready && t.unpaid > 0);
@@ -2155,7 +2233,9 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const rows = forCustomer(c);
       const fw = sum(rows, s => num(s.total));
       const dumpster = sum(jobsForCustomer(c).filter(j => !cancelled(j)), j => num(j.total));
-      return `<div class="text-xs text-[#A3C78C]">Dumpsters: ${money(dumpster)} • Firewood: ${money(fw)} (${rows.length}) • Combined: <b>${money(dumpster+fw)}</b></div>`;
+      const junkRows = junkForCustomer(c).filter(j => !junkCancelled(j));
+      const junk = sum(junkRows, j => num(j.price));
+      return `<div class="text-xs text-[#A3C78C]">Dumpsters: ${money(dumpster)} • Junk Removal: ${money(junk)} (${junkRows.length}) • Firewood: ${money(fw)} (${rows.length}) • Combined: <b>${money(dumpster+junk+fw)}</b></div>`;
     }
 
     const originalRenderCustomers = renderCustomers;
@@ -2194,7 +2274,12 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const c = customerById(modalCustomer);
       if (!c) return;
       const rows = forCustomer(c);
-      section.innerHTML = `<label class="text-xs text-stone-400">Firewood History & Combined Sales</label>
+      const junkRows = junkForCustomer(c);
+      section.innerHTML = `<label class="text-xs text-stone-400">Junk Removal History</label>
+        <div class="text-xs text-stone-400 space-y-1 max-h-40 overflow-y-auto" data-customer-junk>${junkRows.map(j =>
+          `<div class="bg-[#0F1410] p-2 rounded">${esc(j.job_date)} • ${money(j.price)} • ${esc(j.status || 'Scheduled')} • ${esc(j.payment_status || 'Unpaid')}${j.description ? ' • ' + esc(j.description) : ''}</div>`
+        ).join('') || '<div>No junk removal jobs yet</div>'}</div>
+        <label class="text-xs text-stone-400">Firewood History & Combined Sales</label>
         ${ready ? customerExtra(c) + (sum(rows,due)>0 ? `<div class="text-xs text-red-400">Firewood balance owed: ${money(sum(rows,due))}</div>` : '')
           + `<div class="text-xs text-stone-400 space-y-1 max-h-40 overflow-y-auto">${rows.map(s =>
             `<div class="bg-[#0F1410] p-2 rounded">${esc(s.sale_date)} • ${esc(s.quantity)} × ${esc(s.unit)} • ${esc(s.wood_type)} • ${money(s.total)} • ${esc(s.payment_status)}</div>`
@@ -2322,6 +2407,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       loadBookings();
       loadCustomers();
       loadQuotes();
+      loadJunkJobs();
       if (!bookingsTimer) bookingsTimer = setInterval(loadBookings, 30000);
     }
 
@@ -2420,6 +2506,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       if (t === 'completed') renderCompleted();
       if (t === 'firewood' && signedIn) loadSales();
       if (t === 'firewood') renderList();
+      if (t === 'junk') renderJunk();
       renderSummary();
     };
 
@@ -2681,7 +2768,456 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='firewood-sales-'+today()+'.csv'; a.click();
       setTimeout(()=>URL.revokeObjectURL(a.href),1000);
     };
+    window.__oakFirewood = { sales: () => sales, ready: () => ready, refresh: () => refreshAll(), modalOpen: () => modalCustomer };
   })();
-  </script>
+  
+        function junkCustomerById(id) { return (state.customers || []).find(c => String(c.id) === String(id)); }
+    function oakFwSales() { try { return window.__oakFirewood ? window.__oakFirewood.sales() : []; } catch (e) { return []; } }
+    function oakFwReady() { try { return !!(window.__oakFirewood && window.__oakFirewood.ready()); } catch (e) { return false; } }
+    function oakFwRefresh() { try { if (window.__oakFirewood) window.__oakFirewood.refresh(); } catch (e) { console.error(e); } }
+    function oakFwModal() { try { return window.__oakFirewood ? window.__oakFirewood.modalOpen() : null; } catch (e) { return null; } }
+    function junkCard(label, value, note, red) {
+      return '<div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-center">' +
+        '<div class="text-2xl font-black ' + (red ? 'text-red-400' : 'text-[#A3C78C]') + '">' + value + '</div>' +
+        '<div class="text-xs text-stone-300">' + label + '</div>' +
+        (note ? '<div class="text-xs text-stone-500 mt-1">' + note + '</div>' : '') + '</div>';
+    }
+// ===== Junk Removal (site-v14) =====
+    // Stored in public.oak_junk_removal_jobs (admin only). Never kept only in this browser.
+    let junkJobs = [];
+    let junkReady = false;
+    let junkError = '';
+    let junkEditing = null;
+    let junkBusy = false;
+    let junkFilter = 'open';
+    const junkCancelled = j => ['cancelled','canceled'].includes(String(j.status || '').trim().toLowerCase());
+    const junkActive = () => junkJobs.filter(j => !junkCancelled(j));
+    const junkNum = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+    const junkMoney = v => '$' + junkNum(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const junkEsc = v => String(v ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    function junkToday() {
+      const d = new Date();
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function junkDateText(v) {
+      const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+      return m ? Number(m[2]) + '/' + Number(m[3]) + '/' + m[1] : String(v || '');
+    }
+    function junkCustomer(j) {
+      return j.customer_id != null && j.customer_id !== '' ? junkCustomerById(j.customer_id) : null;
+    }
+    function junkName(j) {
+      const c = junkCustomer(j);
+      return c ? (c.name || j.customer_name || '') : (j.customer_name || 'Customer');
+    }
+    function junkForCustomer(c) {
+      const name = String(c.name || '').trim().toLowerCase();
+      return junkJobs.filter(j => {
+        if (j.customer_id != null && j.customer_id !== '') return String(j.customer_id) === String(c.id);
+        return !!name && String(j.customer_name || '').trim().toLowerCase() === name;
+      });
+    }
+
+    async function loadJunkJobs() {
+      try {
+        const all = [];
+        for (let offset = 0; ; offset += 500) {
+          const { data, error } = await sb.from('oak_junk_removal_jobs').select('*')
+            .order('job_date', { ascending: false }).order('created_at', { ascending: false }).range(offset, offset + 499);
+          if (error) throw error;
+          all.push(...(data || []));
+          if (!data || data.length < 500) break;
+        }
+        junkJobs = all;
+        junkReady = true;
+        junkError = '';
+      } catch (e) {
+        console.error('Load junk removal jobs failed', e);
+        junkReady = false;
+        junkError = 'Junk removal jobs could not be loaded: ' + (e.message || e);
+      }
+      renderJunk();
+      refreshJunkViews();
+    }
+
+    function refreshJunkViews() {
+      try { oakFwRefresh(); } catch (e) { console.error(e); }
+      try { refreshWeightTotals(); } catch (e) { console.error(e); }
+      try { renderCustomers(); } catch (e) { console.error(e); }
+      const modal = document.getElementById('cust-modal');
+      if (modal && !modal.classList.contains('hidden') && oakFwModal() !== null) {
+        try { oakFwRefresh(); } catch (e) { console.error(e); }
+      }
+      const reports = document.getElementById('tab-reports');
+      if (reports && !reports.classList.contains('hidden')) renderReports();
+    }
+
+    function junkStatusPill(j) {
+      const s = j.status || 'Scheduled';
+      const color = s === 'Complete' ? 'bg-green-900/50 text-green-300' : s === 'Cancelled' ? 'bg-red-900/50 text-red-300' : 'bg-[#232B21] text-stone-200';
+      return '<span class="px-2 py-0.5 rounded text-xs ' + color + '">' + junkEsc(s) + '</span>';
+    }
+
+    function renderJunk() {
+      const list = document.getElementById('junk-list');
+      if (!list) return;
+      const msg = document.getElementById('junk-status');
+      msg.textContent = junkError;
+      msg.classList.toggle('hidden', !junkError);
+      const active = junkActive();
+      const sales = active.reduce((s, j) => s + junkNum(j.price), 0);
+      const unpaid = active.reduce((s, j) => s + Math.max(0, junkNum(j.price) - junkNum(j.amount_paid)), 0);
+      const lbs = active.reduce((s, j) => s + (parseInt(j.weight_lbs) || 0), 0);
+      document.getElementById('junk-stats').innerHTML =
+        junkCard('Junk Removal Sales', junkMoney(sales), active.length + ' job' + (active.length === 1 ? '' : 's') + ', excludes cancelled')
+        + junkCard('Junk Removal Unpaid', junkMoney(unpaid), '', unpaid > 0)
+        + junkCard('Junk Removal Weight', (lbs / 2000).toFixed(2) + ' tons', lbs.toLocaleString() + ' lbs');
+      document.querySelectorAll('[data-junk-filter]').forEach(b => {
+        const on = b.dataset.junkFilter === junkFilter;
+        b.classList.toggle('bg-[#4A633C]', on);
+        b.classList.toggle('text-white', on);
+      });
+      const shown = junkJobs.filter(j => {
+        if (junkFilter === 'open') return (j.status || 'Scheduled') === 'Scheduled';
+        if (junkFilter === 'complete') return j.status === 'Complete';
+        if (junkFilter === 'cancelled') return junkCancelled(j);
+        return true;
+      });
+      list.innerHTML = shown.map(j => {
+        const lbsJ = parseInt(j.weight_lbs) || 0;
+        const owed = Math.max(0, junkNum(j.price) - junkNum(j.amount_paid));
+        return '<div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-sm space-y-2" data-junk-job="' + junkEsc(j.id) + '">' +
+          '<div class="flex justify-between items-start gap-3">' +
+            '<div class="min-w-0">' +
+              '<div class="font-bold">' + junkEsc(junkName(j)) + '</div>' +
+              '<div class="text-xs text-stone-400" style="overflow-wrap:anywhere">' + junkEsc(j.address || 'No job site address') + '</div>' +
+              '<div class="text-xs text-stone-500">' + junkEsc(junkDateText(j.job_date)) + (j.phone ? ' • ' + junkEsc(j.phone) : '') + '</div>' +
+            '</div>' +
+            '<div class="text-right shrink-0">' +
+              '<div class="font-black text-[#A3C78C]">' + junkMoney(j.price) + '</div>' +
+              junkStatusPill(j) +
+            '</div>' +
+          '</div>' +
+          (j.description ? '<div class="text-xs text-stone-300" style="white-space:pre-line;overflow-wrap:anywhere">' + junkEsc(j.description) + '</div>' : '') +
+          '<div class="flex flex-wrap gap-2 text-xs">' +
+            '<span class="px-2 py-0.5 rounded bg-[#232B21] ' + (j.payment_status === 'Paid' ? 'text-green-300' : j.payment_status === 'Partial' ? 'text-yellow-300' : 'text-red-300') + '">' + junkEsc(j.payment_status || 'Unpaid') + (j.payment_status === 'Partial' ? ' • paid ' + junkMoney(j.amount_paid) : '') + (owed > 0 && !junkCancelled(j) && j.payment_status !== 'Paid' ? ' • owes ' + junkMoney(owed) : '') + '</span>' +
+            '<span class="px-2 py-0.5 rounded bg-[#232B21]">' + (lbsJ ? lbsJ.toLocaleString() + ' lbs (' + (lbsJ / 2000).toFixed(2) + ' tons)' : 'No weight recorded') + '</span>' +
+          '</div>' +
+          (j.notes ? '<div class="text-xs text-stone-400" style="white-space:pre-line;overflow-wrap:anywhere">' + junkEsc(j.notes) + '</div>' : '') +
+          '<div class="flex flex-wrap gap-2 pt-1">' +
+            (j.status !== 'Complete' ? '<button type="button" onclick="setJunkStatus(\'' + junkEsc(j.id) + '\',\'Complete\')" class="px-3 py-1 rounded bg-[#4A633C] text-white text-xs font-bold">Mark Complete</button>' : '<button type="button" onclick="setJunkStatus(\'' + junkEsc(j.id) + '\',\'Scheduled\')" class="px-3 py-1 rounded border border-[#3B5030] text-xs">Reopen</button>') +
+            '<button type="button" onclick="openJunkForm(\'' + junkEsc(j.id) + '\')" class="px-3 py-1 rounded border border-[#3B5030] text-xs">Edit</button>' +
+            (j.status !== 'Cancelled' ? '<button type="button" onclick="setJunkStatus(\'' + junkEsc(j.id) + '\',\'Cancelled\')" class="px-3 py-1 rounded border border-[#3B5030] text-xs text-stone-300">Cancel Job</button>' : '') +
+            '<button type="button" onclick="deleteJunkJob(\'' + junkEsc(j.id) + '\')" class="px-3 py-1 rounded border border-red-800 text-red-300 text-xs">Delete</button>' +
+          '</div>' +
+        '</div>';
+      }).join('') || '<p class="text-stone-500 text-sm">' + (junkReady ? 'No junk removal jobs here yet. Tap "+ New Junk Removal Job" to add one.' : (junkError ? '' : 'Loading junk removal jobs...')) + '</p>';
+    }
+
+    function setJunkFilter(f) { junkFilter = f; renderJunk(); }
+
+    function junkCustomerOptions(selectedId, typedName) {
+      const opts = (state.customers || []).slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+      const known = selectedId != null && selectedId !== '' && junkCustomerById(selectedId);
+      return '<option value="">Type a new name below</option>' +
+        opts.map(c => '<option value="' + junkEsc(c.id) + '"' + (known && String(c.id) === String(selectedId) ? ' selected' : '') + '>' + junkEsc(c.name) + (c.phone ? ' • ' + junkEsc(c.phone) : '') + '</option>').join('') +
+        (selectedId != null && selectedId !== '' && !known ? '<option value="' + junkEsc(selectedId) + '" selected>' + junkEsc(typedName || 'Previous customer') + ' (previous customer)</option>' : '');
+    }
+
+    function junkSiteOptions(c, current) {
+      const sites = c && Array.isArray(c.addresses) ? c.addresses.map(a => String((a && a.street) || '').trim()).filter(Boolean) : [];
+      const el = document.getElementById('junk-site-pick');
+      if (!el) return;
+      if (sites.length > 1) {
+        el.innerHTML = '<option value="">Pick a saved job site address</option>' + sites.map(s => '<option value="' + junkEsc(s) + '"' + (s === current ? ' selected' : '') + '>' + junkEsc(s) + '</option>').join('');
+        el.classList.remove('hidden');
+      } else {
+        el.innerHTML = '';
+        el.classList.add('hidden');
+      }
+    }
+
+    function junkCustomerPicked() {
+      const id = document.getElementById('junk-customer').value;
+      const c = id ? junkCustomerById(id) : null;
+      const nameEl = document.getElementById('junk-name');
+      const phoneEl = document.getElementById('junk-phone');
+      const addrEl = document.getElementById('junk-address');
+      if (!c) { junkSiteOptions(null); nameEl.focus(); return; }
+      nameEl.value = c.name || '';
+      if (c.phone) phoneEl.value = c.phone;
+      const sites = Array.isArray(c.addresses) ? c.addresses.map(a => String((a && a.street) || '').trim()).filter(Boolean) : [];
+      if (sites.length) addrEl.value = sites[0];
+      junkSiteOptions(c, addrEl.value);
+    }
+
+    function junkSitePicked() {
+      const v = document.getElementById('junk-site-pick').value;
+      if (v) document.getElementById('junk-address').value = v;
+    }
+
+    function junkPaymentChanged() {
+      const p = document.getElementById('junk-payment').value;
+      const paid = document.getElementById('junk-paid');
+      const price = junkNum(document.getElementById('junk-price').value);
+      paid.readOnly = p !== 'Partial';
+      if (p === 'Paid') paid.value = price.toFixed(2);
+      if (p === 'Unpaid') paid.value = '0';
+    }
+
+    function openJunkForm(id) {
+      const j = id ? junkJobs.find(x => String(x.id) === String(id)) : null;
+      junkEditing = j ? j.id : null;
+      const f = j || { customer_id: null, customer_name: '', phone: '', address: '', job_date: junkToday(), description: '', price: '', status: 'Scheduled', payment_status: 'Unpaid', amount_paid: 0, weight_lbs: null, notes: '' };
+      document.getElementById('junk-form-title').textContent = j ? 'Edit Junk Removal Job' : 'New Junk Removal Job';
+      document.getElementById('junk-customer').innerHTML = junkCustomerOptions(f.customer_id, f.customer_name);
+      document.getElementById('junk-name').value = f.customer_name || '';
+      document.getElementById('junk-phone').value = f.phone || '';
+      document.getElementById('junk-address').value = f.address || '';
+      document.getElementById('junk-date').value = String(f.job_date || junkToday()).slice(0, 10);
+      document.getElementById('junk-desc').value = f.description || '';
+      document.getElementById('junk-price').value = f.price === '' || f.price == null ? '' : String(f.price);
+      document.getElementById('junk-job-status').value = f.status || 'Scheduled';
+      document.getElementById('junk-payment').value = f.payment_status || 'Unpaid';
+      document.getElementById('junk-paid').value = String(junkNum(f.amount_paid));
+      document.getElementById('junk-paid').readOnly = (f.payment_status || 'Unpaid') !== 'Partial';
+      document.getElementById('junk-weight').value = f.weight_lbs == null ? '' : String(f.weight_lbs);
+      document.getElementById('junk-weight-unit').value = 'lbs';
+      document.getElementById('junk-notes').value = f.notes || '';
+      document.getElementById('junk-error').classList.add('hidden');
+      const c = f.customer_id ? junkCustomerById(f.customer_id) : null;
+      junkSiteOptions(c, f.address || '');
+      document.getElementById('junk-form').classList.remove('hidden');
+      document.getElementById('junk-form').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+
+    function closeJunkForm() {
+      junkEditing = null;
+      document.getElementById('junk-form').classList.add('hidden');
+    }
+
+    function junkFormError(msg) {
+      const el = document.getElementById('junk-error');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+
+    async function saveJunkJob() {
+      if (junkBusy) return;
+      const val = id => document.getElementById(id).value;
+      const pickedId = val('junk-customer');
+      let name = val('junk-name').trim();
+      const picked = pickedId ? junkCustomerById(pickedId) : null;
+      if (!name && picked) name = picked.name || '';
+      if (!name) return junkFormError('Enter a customer name or pick an existing customer.');
+      const priceRaw = val('junk-price').trim();
+      const price = Number(priceRaw);
+      if (priceRaw === '' || !Number.isFinite(price) || price < 0) return junkFormError('Enter the price for this junk removal job.');
+      const date = val('junk-date') || junkToday();
+      const payment = val('junk-payment');
+      let paid = payment === 'Paid' ? price : payment === 'Unpaid' ? 0 : Number(val('junk-paid'));
+      if (!Number.isFinite(paid) || paid < 0) return junkFormError('Enter the amount paid.');
+      if (paid > price) return junkFormError('The amount paid cannot be more than the price.');
+      const wRaw = val('junk-weight').trim();
+      let weight = null;
+      if (wRaw !== '') {
+        const w = Number(wRaw);
+        weight = Math.round(val('junk-weight-unit') === 'tons' ? w * 2000 : w);
+        if (!Number.isFinite(w) || w < 0 || weight > 2147483647) return junkFormError('Enter a valid weight, or leave it blank.');
+      }
+      // A typed name that matches exactly one saved customer links to that customer.
+      let customerId = pickedId || null;
+      if (!customerId) {
+        const matches = (state.customers || []).filter(c => String(c.name || '').trim().toLowerCase() === name.toLowerCase());
+        if (matches.length === 1) customerId = String(matches[0].id);
+      }
+      const row = {
+        customer_id: customerId,
+        customer_name: name,
+        phone: val('junk-phone').trim(),
+        address: val('junk-address').trim(),
+        job_date: date,
+        description: val('junk-desc').trim(),
+        price: Math.round(price * 100) / 100,
+        status: val('junk-job-status'),
+        payment_status: payment,
+        amount_paid: Math.round(paid * 100) / 100,
+        weight_lbs: weight,
+        notes: val('junk-notes').trim(),
+        updated_at: new Date().toISOString()
+      };
+      junkBusy = true;
+      const btn = document.getElementById('junk-save');
+      btn.disabled = true;
+      try {
+        const q = junkEditing
+          ? sb.from('oak_junk_removal_jobs').update(row).eq('id', junkEditing)
+          : sb.from('oak_junk_removal_jobs').insert([row]);
+        const { data, error } = await q.select('id');
+        if (error) throw error;
+        if (!data || !data.length) throw new Error('The job was not saved.');
+        closeJunkForm();
+        await loadJunkJobs();
+      } catch (e) {
+        console.error('Junk removal save failed', e);
+        junkFormError('This junk removal job was not saved: ' + (e.message || e) + '. Check your connection and try again.');
+      } finally {
+        junkBusy = false;
+        btn.disabled = false;
+      }
+    }
+
+    async function setJunkStatus(id, status) {
+      try {
+        const { data, error } = await sb.from('oak_junk_removal_jobs').update({ status, updated_at: new Date().toISOString() }).eq('id', id).select('id');
+        if (error) throw error;
+        if (!data || !data.length) throw new Error('The job was not updated.');
+        if (status === 'Complete') junkFilter = junkFilter === 'open' ? 'open' : junkFilter;
+        await loadJunkJobs();
+      } catch (e) {
+        console.error('Junk removal status failed', e);
+        alert('This junk removal job was not updated: ' + (e.message || e));
+      }
+    }
+
+    async function deleteJunkJob(id) {
+      const j = junkJobs.find(x => String(x.id) === String(id));
+      if (prompt('Delete this junk removal job' + (j ? ' for ' + junkName(j) : '') + '? Type DELETE to confirm:') !== 'DELETE') return;
+      try {
+        const { error } = await sb.from('oak_junk_removal_jobs').delete().eq('id', id);
+        if (error) throw error;
+        await loadJunkJobs();
+      } catch (e) {
+        console.error('Junk removal delete failed', e);
+        alert('This junk removal job could not be deleted: ' + (e.message || e));
+      }
+    }
+
+    // ===== Period reports (site-v14) =====
+    let reportMode = 'month';
+    let reportMonth = junkToday().slice(0, 7);
+    let reportYear = junkToday().slice(0, 4);
+
+    function reportDumpsterDate(j) { return weightDate(j); }
+    function reportInPeriod(date, mode, month, year) {
+      const d = String(date || '');
+      if (!d) return false;
+      return mode === 'month' ? d.slice(0, 7) === month : d.slice(0, 4) === year;
+    }
+    function reportUnitKey(u) {
+      const s = String(u || '').trim().toLowerCase();
+      if (s.startsWith('tote')) return 'totes';
+      if (s.startsWith('bundle')) return 'bundles';
+      if (s.includes('15-yard') || s.includes('15 yard') || s.includes('dumpster load')) return 'loads';
+      return s || 'other';
+    }
+    function reportUnitLabel(key) {
+      return { totes: 'Totes', bundles: 'Bundles', loads: '15-Yard Dumpster Loads' }[key] || (key.charAt(0).toUpperCase() + key.slice(1));
+    }
+    function reportData(mode, month, year) {
+      const dump = (state.jobs || []).filter(j => !isCancelledJob(j) && reportInPeriod(reportDumpsterDate(j), mode, month, year));
+      const junk = junkActive().filter(j => reportInPeriod(String(j.job_date || '').slice(0, 10), mode, month, year));
+      const fw = (oakFwSales()).filter(s => reportInPeriod(String(s.sale_date || '').slice(0, 10), mode, month, year));
+      const dumpSales = dump.reduce((s, j) => s + junkNum(j.total), 0);
+      const junkSales = junk.reduce((s, j) => s + junkNum(j.price), 0);
+      const fwSales = fw.reduce((s, j) => s + junkNum(j.total), 0);
+      const lbs = dump.reduce((s, j) => s + (parseInt(j.weight) || 0), 0) + junk.reduce((s, j) => s + (parseInt(j.weight_lbs) || 0), 0);
+      const units = {};
+      fw.forEach(s => { const k = reportUnitKey(s.unit); units[k] = (units[k] || 0) + junkNum(s.quantity); });
+      return { dumpSales, junkSales, fwSales, total: dumpSales + junkSales + fwSales, lbs, units, dumpCount: dump.length, junkCount: junk.length, fwCount: fw.length };
+    }
+    function reportYears() {
+      const years = new Set([junkToday().slice(0, 4), reportYear, reportMonth.slice(0, 4)]);
+      (state.jobs || []).forEach(j => { const d = reportDumpsterDate(j); if (d) years.add(d.slice(0, 4)); });
+      junkJobs.forEach(j => { if (j.job_date) years.add(String(j.job_date).slice(0, 4)); });
+      (oakFwSales()).forEach(s => { if (s.sale_date) years.add(String(s.sale_date).slice(0, 4)); });
+      return Array.from(years).filter(y => /^\d{4}$/.test(y)).sort().reverse();
+    }
+    function setReportMode(m) { reportMode = m === 'year' ? 'year' : 'month'; renderPeriodReports(); }
+    function setReportMonth(v) { if (/^\d{4}-\d{2}$/.test(v)) { reportMonth = v; reportYear = v.slice(0, 4); } renderPeriodReports(); }
+    function setReportYear(v) { if (/^\d{4}$/.test(v)) { reportYear = v; reportMonth = v + reportMonth.slice(4); } renderPeriodReports(); }
+    const reportQty = n => (Math.round(n * 100) / 100).toLocaleString('en-US');
+
+    function renderPeriodReports() {
+      const host = document.getElementById('period-reports');
+      if (!host) return;
+      const mode = reportMode;
+      const d = reportData(mode, reportMonth, reportYear);
+      const monthName = new Date(Number(reportMonth.slice(0, 4)), Number(reportMonth.slice(5, 7)) - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+      const label = mode === 'month' ? monthName : reportYear;
+      const btn = (m, text) => '<button type="button" onclick="setReportMode(\'' + m + '\')" class="px-3 py-1 rounded text-sm font-bold border border-[#3B5030] ' + (mode === m ? 'bg-[#4A633C] text-white' : '') + '">' + text + '</button>';
+      const years = reportYears();
+      const unitKeys = ['totes', 'bundles', 'loads'].concat(Object.keys(d.units).filter(k => !['totes', 'bundles', 'loads'].includes(k)).sort());
+      const fwNote = oakFwReady() ? '' : '<div class="text-xs text-yellow-300 mt-1">Firewood sales are not loaded yet.</div>';
+      const line = (name, value, count) => '<div class="flex justify-between gap-3 py-1 border-b border-[#232B21]"><span class="text-stone-300">' + name + '</span><span class="font-bold text-[#A3C78C]">' + value + (count != null ? ' <span class="text-xs text-stone-500 font-normal">(' + count + ')</span>' : '') + '</span></div>';
+
+      // Month by month for the selected year
+      const months = [];
+      for (let i = 1; i <= 12; i++) {
+        const key = reportYear + '-' + String(i).padStart(2, '0');
+        months.push({ key, name: new Date(Number(reportYear), i - 1, 1).toLocaleString('en-US', { month: 'short' }), d: reportData('month', key, reportYear) });
+      }
+      const maxSales = Math.max(1, ...months.map(m => m.d.total));
+      const chart = '<div class="flex items-end gap-1 h-28 mt-2" data-report-chart>' + months.map(m =>
+        '<div class="flex-1 flex flex-col items-center justify-end h-full min-w-0" title="' + m.name + ' ' + junkMoney(m.d.total) + '">' +
+          '<div class="w-full rounded-t ' + (mode === 'month' && m.key === reportMonth ? 'bg-[#A3C78C]' : 'bg-[#4A633C]') + '" style="height:' + Math.max(m.d.total > 0 ? 4 : 1, Math.round(m.d.total / maxSales * 100)) + '%"></div>' +
+          '<div class="text-[10px] text-stone-500 mt-1">' + m.name.charAt(0) + '</div>' +
+        '</div>').join('') + '</div>';
+      const yearTotal = reportData('year', reportMonth, reportYear);
+      const tableUnits = ['totes', 'bundles', 'loads'].concat(Object.keys(yearTotal.units).filter(k => !['totes', 'bundles', 'loads'].includes(k)).sort());
+      const table = '<div class="overflow-x-auto"><table class="w-full text-xs mt-2" data-report-table><thead><tr class="text-stone-400 text-left">' +
+        '<th class="py-1 pr-2">Month</th><th class="py-1 pr-2 text-right">Sales</th><th class="py-1 pr-2 text-right">Tons</th>' +
+        tableUnits.map(k => '<th class="py-1 pr-2 text-right">' + junkEsc(k === 'loads' ? 'Loads' : reportUnitLabel(k)) + '</th>').join('') +
+        '</tr></thead><tbody>' + months.map(m =>
+          '<tr class="border-t border-[#232B21] ' + (mode === 'month' && m.key === reportMonth ? 'bg-[#232B21]' : '') + '" data-report-month="' + m.key + '"><td class="py-1 pr-2">' + m.name + '</td>' +
+          '<td class="py-1 pr-2 text-right">' + junkMoney(m.d.total) + '</td><td class="py-1 pr-2 text-right">' + (m.d.lbs / 2000).toFixed(2) + '</td>' +
+          tableUnits.map(k => '<td class="py-1 pr-2 text-right">' + reportQty(m.d.units[k] || 0) + '</td>').join('') + '</tr>').join('') +
+        '<tr class="border-t border-[#3B5030] font-bold" data-report-year-total><td class="py-1 pr-2">' + reportYear + ' total</td>' +
+        '<td class="py-1 pr-2 text-right">' + junkMoney(yearTotal.total) + '</td><td class="py-1 pr-2 text-right">' + (yearTotal.lbs / 2000).toFixed(2) + '</td>' +
+        tableUnits.map(k => '<td class="py-1 pr-2 text-right">' + reportQty(yearTotal.units[k] || 0) + '</td>').join('') + '</tr>' +
+        '</tbody></table></div>';
+
+      host.innerHTML =
+        '<div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-3" data-period-summary>' +
+          '<div class="flex justify-between items-center gap-2 flex-wrap">' +
+            '<div class="font-black text-lg">Monthly & Yearly Totals</div>' +
+            '<div class="flex gap-2">' + btn('month', 'Month') + btn('year', 'Year') + '</div>' +
+          '</div>' +
+          '<div class="flex gap-2 flex-wrap items-center">' +
+            (mode === 'month'
+              ? '<input type="month" id="report-month" aria-label="Month" value="' + reportMonth + '" onchange="setReportMonth(this.value)" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />'
+              : '<select id="report-year" aria-label="Year" onchange="setReportYear(this.value)" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">' + years.map(y => '<option' + (y === reportYear ? ' selected' : '') + '>' + y + '</option>').join('') + '</select>') +
+            '<span class="text-sm text-stone-300" data-report-label>' + junkEsc(label) + '</span>' +
+          '</div>' +
+          '<div class="grid sm:grid-cols-3 gap-3">' +
+            '<div class="bg-[#0F1410] p-3 rounded-lg border border-[#3B5030]">' +
+              '<div class="text-xs font-bold text-stone-200 mb-1">Sales</div>' +
+              line('Dumpster', junkMoney(d.dumpSales), d.dumpCount) +
+              line('Junk Removal', junkMoney(d.junkSales), d.junkCount) +
+              line('Firewood', oakFwReady() ? junkMoney(d.fwSales) : 'Pending', oakFwReady() ? d.fwCount : null) +
+              '<div class="flex justify-between gap-3 pt-2"><span class="font-bold">Total</span><span class="font-black text-[#A3C78C]" data-report-total>' + (oakFwReady() ? junkMoney(d.total) : junkMoney(d.dumpSales + d.junkSales) + ' + firewood') + '</span></div>' +
+              fwNote +
+            '</div>' +
+            '<div class="bg-[#0F1410] p-3 rounded-lg border border-[#3B5030] text-center">' +
+              '<div class="text-xs font-bold text-stone-200 mb-1">Tonnage Dumped</div>' +
+              '<div class="text-3xl font-black text-[#A3C78C]" data-report-tons>' + (d.lbs / 2000).toFixed(2) + '</div>' +
+              '<div class="text-xs text-stone-500">' + d.lbs.toLocaleString() + ' lbs • dumpster + junk removal</div>' +
+            '</div>' +
+            '<div class="bg-[#0F1410] p-3 rounded-lg border border-[#3B5030]">' +
+              '<div class="text-xs font-bold text-stone-200 mb-1">Firewood Volume Sold</div>' +
+              (oakFwReady() ? unitKeys.map(k => line(junkEsc(reportUnitLabel(k)), reportQty(d.units[k] || 0))).join('') : '<div class="text-xs text-yellow-300">Firewood sales are not loaded yet.</div>') +
+            '</div>' +
+          '</div>' +
+          '<div class="text-xs text-stone-500">Cancelled jobs are not counted. Dumpster dates use the pickup date, or the job date if there is no pickup date. Firewood uses the sale date. Junk removal uses the job date.</div>' +
+        '</div>' +
+        '<div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030]">' +
+          '<div class="flex justify-between items-center gap-2 flex-wrap"><div class="font-black">Month by Month, ' + reportYear + '</div>' +
+          (mode === 'month' ? '' : '') +
+          '<select aria-label="Year for month by month table" onchange="setReportYear(this.value)" class="px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-xs">' + years.map(y => '<option' + (y === reportYear ? ' selected' : '') + '>' + y + '</option>').join('') + '</select></div>' +
+          chart + table +
+        '</div>';
+    }
+
+</script>
 </body>
 </html>
