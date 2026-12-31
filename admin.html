@@ -72,6 +72,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             <input id="job-name" placeholder="Customer name" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
             <input id="job-phone" placeholder="Phone" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           </div>
+          <input id="job-email" type="email" placeholder="Email (optional)" aria-label="Customer email" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <input id="job-address" placeholder="Job Site Address" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <div class="grid sm:grid-cols-3 gap-2">
             <select id="job-package" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
@@ -143,6 +144,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             <input id="junk-name" placeholder="Customer name" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
             <input id="junk-phone" placeholder="Phone" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           </div>
+          <input id="junk-email" type="email" placeholder="Email (optional)" aria-label="Customer email" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <div>
             <label for="junk-address" class="text-xs text-stone-400">Job Site Address</label>
             <select id="junk-site-pick" onchange="junkSitePicked()" class="hidden w-full mb-1 px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm"></select>
@@ -989,6 +991,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             id: b.id,
             name: b.Name || b.name,
             phone: b.Phone || b.phone,
+            email: b.Email || b.email || '',
             address: b.Address || b.address,
             package: b.Package || b.package,
             date: b.Date || b.date,
@@ -1128,9 +1131,11 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       delete weightDrafts['detail-' + j.id];
       document.getElementById('modal-body').innerHTML = `
         <div class="space-y-2">
+          <select id="ej-client" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm"></select>
           ${jobWeightPanel(j, 'detail')}
           <input id="ej-name" value="${j.name||''}" placeholder="Name" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <input id="ej-phone" value="${j.phone||''}" placeholder="Phone" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+          <input id="ej-email" type="email" value="${customerAddressHtml(j.email || '')}" placeholder="Email (optional)" aria-label="Customer email" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <input id="ej-address" value="${j.address||''}" placeholder="Address" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <select id="ej-package" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" onchange="toggleContractorFields()">
             <option ${j.package==='Weekend Warrior'?'selected':''}>Weekend Warrior</option>
@@ -1203,8 +1208,26 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           }
         }
       }
+      const pickedCustomer = document.getElementById('ej-client')?.value || '';
+      const enteredEmail = document.getElementById('ej-email')?.value.trim() || '';
+      let linkedCustomer;
+      try {
+        linkedCustomer = await crmResolve({
+          name: document.getElementById('ej-name').value,
+          phone: document.getElementById('ej-phone').value,
+          email: enteredEmail,
+          address: document.getElementById('ej-address').value,
+          contractor: /^contractor$/i.test(document.getElementById('ej-package').value),
+          selectedId: pickedCustomer
+        });
+      } catch (e) {
+        console.error(e);
+        alert('Could not save the customer: ' + (e.message || e) + '. The job was not changed. Try again.');
+        return;
+      }
       j.name = document.getElementById('ej-name').value;
       j.phone = document.getElementById('ej-phone').value;
+      j.email = enteredEmail;
       j.address = document.getElementById('ej-address').value;
       j.package = document.getElementById('ej-package').value;
       j.date = document.getElementById('ej-date').value;
@@ -1233,11 +1256,17 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       saveFees();
 
       try {
-        await sb.from('Bookings').update({
-          Name: j.name, Phone: j.phone, Address: j.address,
+        const { error: bookingError } = await sb.from('Bookings').update({
+          Name: j.name, Phone: j.phone, Email: enteredEmail, Address: j.address,
           Package: j.package, Total: j.total, Notes: j.notes, Date: j.date
         }).eq('id', id);
-      } catch(e) { console.error(e); }
+        if (bookingError) throw bookingError;
+        await crmLinkBooking(id, linkedCustomer.id, false);
+      } catch(e) {
+        console.error(e);
+        alert('The job or its customer link could not be fully saved: ' + (e.message || e) + '. Try saving again.');
+        return;
+      }
       save();
       closeModal();
       renderJobs();
@@ -1955,8 +1984,11 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         Notes: q.note || 'Converted from quote'
       };
       try {
-        const { error } = await sb.from('Bookings').insert([jobData]);
+        const customer = await crmResolve(crmBookingInfo(Object.assign({}, jobData, { Email:q.email || '' })));
+        const { data, error } = await sb.from('Bookings').insert([jobData]).select();
         if (error) throw error;
+        if (!data || !data.length) throw new Error('The job was not created.');
+        await crmLinkBooking(data[0].id, customer.id, false);
         q.status = 'Converted';
         save();
         saveQuoteToDb(q);
@@ -2062,13 +2094,21 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const jobData = {
         Name: name,
         Phone: document.getElementById("job-phone").value || '',
-        Email: '',
+        Email: (document.getElementById("job-email") || {}).value?.trim() || '',
         Address: document.getElementById("job-address").value || '',
         Package: pkg,
         Date: document.getElementById("job-date").value || new Date().toISOString().split("T")[0],
         Total: parseFloat(document.getElementById("job-total").value) || prices[pkg] || 0,
         Status: "Confirmed"
       };
+      let linkedCustomer;
+      try {
+        linkedCustomer = await crmResolve(crmBookingInfo(jobData, clientId));
+      } catch (e) {
+        console.error(e);
+        alert('Could not save the customer: ' + (e.message || e) + '. The job was not created. Try again.');
+        return;
+      }
       try {
         const { data, error } = await sb.from('Bookings').insert([jobData]).select();
         if (error) {
@@ -2079,7 +2119,13 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         // Keep client link and notes locally
         if (data && data[0]) {
           if (!feesStore[data[0].id]) feesStore[data[0].id] = {};
-          if (clientId) feesStore[data[0].id].clientId = clientId;
+          feesStore[data[0].id].clientId = String(linkedCustomer.id);
+          try {
+            await crmLinkBooking(data[0].id, linkedCustomer.id, false);
+          } catch (linkError) {
+            console.error(linkError);
+            alert('The job and customer were saved, but the link could not be saved. The CRM will retry when it reloads.');
+          }
           if (notes) feesStore[data[0].id].notes = notes;
           feesStore[data[0].id].pickupDate = document.getElementById("job-pickup")?.value || '';
           feesStore[data[0].id].material = document.getElementById("job-material")?.value || '';
@@ -2088,6 +2134,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           feesStore[data[0].id].recurringNotes = document.getElementById("job-recurring")?.value || '';
           saveFees();
         }
+        crmResetAdd();
         document.getElementById("job-name").value = "";
         document.getElementById("job-phone").value = "";
         document.getElementById("job-address").value = "";
@@ -2610,6 +2657,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       await loadInterests();
       if (seq !== loadSeq) return;
       refreshAll();
+      if (typeof crmAutoLink === 'function') crmAutoLink();
     }
 
     async function verifySession(session) {
@@ -2861,7 +2909,11 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       $('fw-form').innerHTML = `
         <div class="flex justify-between items-center"><h3 class="font-black text-lg text-white">${editing?'Edit Firewood Sale':converting?'Convert to Firewood Sale':'New Firewood Sale'}</h3><button type="button" id="fw-close" class="text-stone-400 text-sm">Close</button></div>
         <label class="block text-xs text-stone-400">Customer<select id="f-customer" class="${cls} mt-1 text-stone-200">${customerOptions}</select></label>
-        <div id="f-walkin-wrap">${field('Walk-in customer name (optional)','walkin','text',s.customer_id ? '' : (s.customer_name === 'Walk-in customer' ? '' : s.customer_name))}</div>
+        <div id="f-walkin-wrap">${field('Customer name (leave blank for an anonymous walk-in)','walkin','text',(s.customer_id && customerById(s.customer_id)) ? customerById(s.customer_id).name : (s.customer_name === 'Walk-in customer' ? '' : s.customer_name))}</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          ${field('Phone (optional)','phone','tel',converting ? (converting.phone || '') : ((s.customer_id && customerById(s.customer_id)) ? customerById(s.customer_id).phone || '' : ''))}
+          ${field('Email (optional)','email','email',converting ? (converting.email || '') : ((s.customer_id && customerById(s.customer_id)) ? customerById(s.customer_id).email || '' : ''))}
+        </div>
         <button type="button" id="fw-add-customer" class="text-xs text-[#A3C78C] underline">+ Add a new customer</button>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           ${field('Sale date','date','date',s.sale_date,'required')}
@@ -2897,6 +2949,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       });
       $('fw-add-customer').onclick = addCustomer;
       updateForm();
+      if (typeof crmSetup === 'function') crmSetup('firewood', s.customer_id || '');
       $('fw-modal').classList.remove('hidden');
     }
     function closeForm() { $('fw-modal').classList.add('hidden'); editing = null; converting = null; }
@@ -2908,7 +2961,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const delivery = $('f-fulfillment').value === 'Delivery';
       $('f-delivery').classList.toggle('hidden',!delivery);
       $('f-fee-wrap').classList.toggle('hidden',!delivery);
-      $('f-walkin-wrap').classList.toggle('hidden',!!$('f-customer').value);
+      $('f-walkin-wrap').classList.remove('hidden');
       const total = calculatedTotal();
       $('f-total').textContent = money(total);
       const p = $('f-payment').value;
@@ -2933,6 +2986,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         option.value = c.id; option.textContent = c.name;
         $('f-customer').appendChild(option);
         $('f-customer').value = c.id;
+        crmChosen('firewood', '');
         updateForm();
       } catch(e) { showError('Could not add customer: ' + (e.message || e)); }
     }
@@ -2951,10 +3005,11 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       if (payment==='Partial' && (paid<=0 || paid>=total)) return showError('A partial payment must be more than $0 and less than the total.');
       const cid=$('f-customer').value;
       const c=cid?customerById(cid):null;
+      const typedCustomerName=$('f-walkin').value.trim();
       const row={
         sale_date:$('f-date').value,
         customer_id:cid || null,
-        customer_name:c?c.name:(cid && editing?editing.customer_name:($('f-walkin').value.trim() || 'Walk-in customer')),
+        customer_name:c?c.name:(cid && editing?editing.customer_name:(typedCustomerName || 'Walk-in customer')),
         wood_type:$('f-wood').value,wood_condition:$('f-condition').value,
         quantity,unit:$('f-unit').value,price_per_unit:price,delivery_fee:fee,total,
         fulfillment:$('f-fulfillment').value,
@@ -2966,8 +3021,20 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         updated_at:new Date().toISOString()
       };
       if(converting && (!$('f-address').value.trim() || !delivery)) return showError('Enter a delivery address.');
+      const customerPhone=$('f-phone').value.trim();
+      const customerEmail=$('f-email').value.trim();
       busy=true; $('f-save').disabled=true;
       try {
+        let resolveCustomer=true;
+        if (!cid && crmIsWalkin(typedCustomerName) && !customerPhone && !customerEmail) resolveCustomer=false;
+        if (resolveCustomer) {
+          const customer=await crmResolve({
+            name:row.customer_name,phone:customerPhone,email:customerEmail,
+            address:row.delivery_address,selectedId:cid || ''
+          });
+          row.customer_id=String(customer.id);
+          if (!crmIsWalkin(customer.Name)) row.customer_name=customer.Name;
+        }
         const query=converting
           ? fwDb.rpc('oak_convert_firewood_request',{p_request_id:converting.id,p_sale:row,p_expected_count:num(converting.conversion_count)})
           : (editing
@@ -2978,6 +3045,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         if(!data || !data.length) throw new Error('The database did not save this sale. Sign in again and retry.');
         closeForm();
         await loadSales();
+        crmRefresh();
       } catch(err) { showError('Could not save sale: '+(err.message || err)); }
       finally { busy=false; if($('f-save')) $('f-save').disabled=false; }
     });
@@ -3049,7 +3117,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       setTimeout(()=>URL.revokeObjectURL(a.href),1000);
     };
     window.__oakFirewoodInterest = id => interests.find(r => String(r.id) === String(id));
-    window.__oakFirewood = { sales: () => sales, ready: () => ready, refresh: () => refreshAll(), modalOpen: () => modalCustomer };
+    window.__oakFirewood = { sales: () => sales, ready: () => ready, refresh: () => refreshAll(), modalOpen: () => modalCustomer,
+      linkSale: (id, cid) => { const sale=sales.find(x=>String(x.id)===String(id)); if(sale) sale.customer_id=cid; } };
   })();
   
         function junkCustomerById(id) { return (state.customers || []).find(c => String(c.id) === String(id)); }
@@ -3119,6 +3188,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       }
       renderJunk();
       refreshJunkViews();
+      if (typeof crmAutoLink === 'function') setTimeout(() => crmAutoLink(), 0);
     }
 
     function refreshJunkViews() {
@@ -3328,10 +3398,16 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         notes: val('junk-notes').trim(),
         updated_at: new Date().toISOString()
       };
+      const customerEmail = document.getElementById('junk-email')?.value.trim() || '';
       junkBusy = true;
       const btn = document.getElementById('junk-save');
       btn.disabled = true;
       try {
+        const customer = await crmResolve({
+          name:row.customer_name, phone:row.phone, email:customerEmail,
+          address:row.address, selectedId:pickedId || ''
+        });
+        row.customer_id = String(customer.id);
         const q = junkEditing
           ? sb.from('oak_junk_removal_jobs').update(row).eq('id', junkEditing)
           : sb.from('oak_junk_removal_jobs').insert([row]);
@@ -3340,6 +3416,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         if (!data || !data.length) throw new Error('The job was not saved.');
         closeJunkForm();
         await loadJunkJobs();
+        crmRefresh();
       } catch (e) {
         console.error('Junk removal save failed', e);
         junkFormError('This junk removal job was not saved: ' + (e.message || e) + '. Check your connection and try again.');
@@ -3844,6 +3921,731 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       el.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); });
     });
     gvUpdateLinks();
+
+
+    // ===== Auto-create and link customers (v18) =====
+    let crmQueue = Promise.resolve();
+    let crmAutoRunning = null;
+    let crmLastId = 0;
+
+    function crmText(v) { return String(v ?? '').trim(); }
+    function crmName(v) { return crmText(v).replace(/\s+/g, ' ').toLowerCase(); }
+    function crmEmail(v) { return crmText(v).toLowerCase(); }
+    function crmPhone(v) {
+      let d = crmText(v).replace(/\D/g, '');
+      if (d.length === 11 && d.startsWith('1')) d = d.slice(1);
+      return d;
+    }
+    function crmStorePhone(v) {
+      const raw = crmText(v);
+      const d = crmPhone(raw);
+      return d.length === 10 && /^\+?[\d\s().-]+$/.test(raw) ? '+1' + d : raw;
+    }
+    function crmAddress(v) {
+      return crmText(v).toLowerCase().replace(/[.,]+/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+    function crmStreet(a) { return typeof a === 'string' ? crmText(a) : crmText(a && a.street); }
+    function crmEsc(v) { return String(v ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+    function crmIsWalkin(v) {
+      const n = crmName(v);
+      return !n || n === 'walk-in customer' || n === 'walk-in' || n === 'walk in customer';
+    }
+    function crmSites(c) {
+      const list = c && (Array.isArray(c.addresses) ? c.addresses : (Array.isArray(c.Addresses) ? c.Addresses : []));
+      return (list || []).map(crmStreet).filter(Boolean);
+    }
+    function crmLocalCustomer(id) {
+      return (state.customers || []).find(c => String(c.id) === String(id)) || null;
+    }
+
+    async function crmReadAll(table) {
+      const all = [];
+      for (let offset = 0; ; offset += 1000) {
+        const key = table === 'oak_booking_extras' ? 'booking_id' : 'id';
+        const { data, error } = await sb.from(table).select('*').order(key, { ascending: true }).range(offset, offset + 999);
+        if (error) throw error;
+        if (!data) throw new Error('Could not read ' + table);
+        all.push(...data);
+        if (data.length < 1000) break;
+      }
+      return all;
+    }
+
+    function crmHashId(key) {
+      // The same new customer gets the same id on Keith's and Haylie's phones.
+      let h1 = 2166136261, h2 = 5381, h3 = 3339675911;
+      for (let i = 0; i < key.length; i++) {
+        const ch = key.charCodeAt(i);
+        h1 = Math.imul(h1 ^ ch, 16777619) >>> 0;
+        h2 = Math.imul(h2, 33) ^ ch;
+        h2 >>>= 0;
+        h3 = Math.imul(h3 ^ ch, 2246822519) >>> 0;
+      }
+      const n = (h1 * 2097152 + (h2 & 2097151) + (h3 % 1024)) % 4000000000000000;
+      return 4000000000000000 + n;
+    }
+
+    function crmFind(customers, info) {
+      const p = crmPhone(info.phone), e = crmEmail(info.email), n = crmName(info.name);
+      const choose = list => list.find(c => n && crmName(c.Name) === n) || list[0] || null;
+      if (p) {
+        const byPhone = customers.filter(c => crmPhone(c.Phone) === p);
+        if (byPhone.length) return choose(byPhone);
+      }
+      if (e) {
+        const byEmail = customers.filter(c => crmEmail(c.Email) === e);
+        if (byEmail.length) return choose(byEmail);
+      }
+      if (n) {
+        const byName = customers.filter(c => crmName(c.Name) === n);
+        if (!p && !e) return byName[0] || null;
+        // Reuse a same-name customer that was saved without contact details,
+        // but don't merge two people whose contact details conflict.
+        const compatible = byName.filter(c => {
+          const cp = crmPhone(c.Phone), ce = crmEmail(c.Email);
+          return (!p || !cp || p === cp) && (!e || !ce || e === ce);
+        });
+        return compatible[0] || null;
+      }
+      return null;
+    }
+
+    function crmRemember(row) {
+      ensureStateLists();
+      const mapped = mapCustomerRow(row);
+      const i = state.customers.findIndex(c => String(c.id) === String(mapped.id));
+      if (i >= 0) state.customers[i] = Object.assign({}, state.customers[i], mapped);
+      else state.customers.push(mapped);
+      try { save(); } catch (e) { console.error(e); }
+    }
+
+    function crmLock(fn) {
+      const run = async () => {
+        if (navigator.locks && typeof navigator.locks.request === 'function') {
+          return await navigator.locks.request('oak-iron-customer-sync', fn);
+        }
+        return await fn();
+      };
+      const result = crmQueue.then(run, run);
+      crmQueue = result.catch(() => {});
+      return result;
+    }
+
+    async function crmResolveNow(info) {
+      if (!sb) throw new Error('Sign in before saving customers.');
+      const name = crmText(info.name);
+      const phone = crmText(info.phone);
+      const email = crmText(info.email);
+      const address = crmText(info.address);
+      let customers = await crmReadAll('Customers');
+
+      const selected = info.selectedId != null && info.selectedId !== ''
+        ? customers.find(c => String(c.id) === String(info.selectedId)) : null;
+      let found = selected || crmFind(customers, { name, phone, email, address });
+
+      // Include customers saved only in this browser, without deleting or replacing others.
+      if (!found) {
+        const localOnly = (state.customers || []).filter(c => c && c.name && !customers.some(d => String(d.id) === String(c.id)));
+        const localRows = localOnly.map(customerRow);
+        const localSelected = info.selectedId ? localRows.find(c => String(c.id) === String(info.selectedId)) : null;
+        const localMatch = localSelected || crmFind(localRows, { name, phone, email, address });
+        if (localMatch) {
+          const row = Object.assign({}, localMatch);
+          if (!row.id || !/^\d+$/.test(String(row.id))) row.id = Date.now();
+          const { data, error } = await sb.from('Customers').insert([row]).select();
+          if (error) throw error;
+          if (!data || !data.length) throw new Error('The customer was not saved.');
+          found = data[0];
+          customers.push(found);
+        }
+      }
+
+      if (!found) {
+        if (!name && !phone && !email) throw new Error('Enter a customer name.');
+        const key = crmPhone(phone) ? 'phone:' + crmPhone(phone)
+          : email ? 'email:' + crmEmail(email)
+          : 'name:' + crmName(name);
+        let inserted = null;
+        for (let attempt = 0; attempt < 4 && !inserted; attempt++) {
+          const id = crmHashId(attempt ? key + ':' + attempt : key);
+          const row = {
+            id,
+            Name: name || phone || email,
+            Phone: crmStorePhone(phone),
+            Email: email,
+            Type: info.contractor ? 'Contractor' : 'Homeowner',
+            Balance: 0,
+            'Custom price': null,
+            Addresses: address ? [{ street: address, notes: '' }] : [],
+            Notes: '',
+            PreferredContact: 'Phone',
+            BillingAddress: '',
+            BillingSameAsJobSite: false
+          };
+          const { data, error } = await sb.from('Customers').insert([row]).select();
+          if (!error) {
+            if (!data || !data.length) throw new Error('The customer was not saved.');
+            inserted = data[0];
+            break;
+          }
+          if (String(error.code) !== '23505') {
+            // The insert may have reached the database even if the response failed.
+            customers = await crmReadAll('Customers');
+            const recovered = crmFind(customers, { name, phone, email, address });
+            if (recovered) { inserted = recovered; break; }
+            throw error;
+          }
+          customers = await crmReadAll('Customers');
+          const recovered = crmFind(customers, { name, phone, email, address });
+          if (recovered) { inserted = recovered; break; }
+        }
+        if (!inserted) throw new Error('The customer could not be created.');
+        found = inserted;
+      }
+
+      // Re-read before filling empty fields so another device's changes are preserved.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const { data, error } = await sb.from('Customers').select('*').eq('id', found.id);
+        if (error) throw error;
+        if (!data || !data.length) throw new Error('The customer could not be found.');
+        const current = data[0];
+        const changes = {};
+        if (!crmText(current.Name) && name) changes.Name = name;
+        if (!crmText(current.Phone) && phone) changes.Phone = crmStorePhone(phone);
+        if (!crmText(current.Email) && email) changes.Email = crmStorePhoneOrEmail(email);
+        if (address) {
+          const addresses = Array.isArray(current.Addresses) ? current.Addresses.slice() : [];
+          if (!addresses.some(a => crmAddress(crmStreet(a)) === crmAddress(address))) {
+            const empty = addresses.findIndex(a => a && typeof a === 'object' && !crmStreet(a) && !crmText(a.notes));
+            if (empty >= 0) addresses[empty] = Object.assign({}, addresses[empty], { street: address });
+            else addresses.push({ street: address, notes: '' });
+            changes.Addresses = addresses;
+            if (current.BillingSameAsJobSite === true && !crmText(current.BillingAddress)) {
+              changes.BillingAddress = crmStreet(addresses[0]);
+            }
+          }
+        }
+        if (!Object.keys(changes).length) {
+          found = current;
+          break;
+        }
+        let conflict = false;
+        let latest = Object.assign({}, current);
+        for (const k of Object.keys(changes)) {
+          const old = current[k];
+          let q = sb.from('Customers').update({ [k]: changes[k] }).eq('id', current.id);
+          if (k !== 'Addresses') {
+            if (old === null || old === undefined) q = q.is(k, null);
+            else q = q.eq(k, old);
+          } else {
+            // Check the latest addresses immediately before changing them.
+            const fresh = await sb.from('Customers').select('*').eq('id', current.id);
+            if (fresh.error) throw fresh.error;
+            if (!fresh.data || !fresh.data.length) throw new Error('The customer could not be found.');
+            if (JSON.stringify(fresh.data[0].Addresses || []) !== JSON.stringify(current.Addresses || [])) {
+              conflict = true;
+              break;
+            }
+          }
+          const result = await q.select();
+          if (result.error) throw result.error;
+          if (!result.data || !result.data.length) {
+            conflict = true;
+            break;
+          }
+          latest = result.data[0];
+        }
+        if (!conflict) {
+          found = latest;
+          break;
+        }
+        if (attempt === 2) throw new Error('The customer changed on another device. Save again to retry.');
+      }
+      crmRemember(found);
+      return found;
+    }
+    function crmStorePhoneOrEmail(email) { return crmText(email); }
+
+    function crmResolve(info) {
+      return crmLock(() => crmResolveNow(info));
+    }
+
+    async function crmLinkBooking(bookingId, customerId, onlyIfUnlinked) {
+      const cid = String(customerId);
+      const { data, error } = await sb.from('oak_booking_extras').select('*').eq('booking_id', Number(bookingId));
+      if (error) throw error;
+      let saved = cid;
+      if (data && data.length) {
+        const existing = crmText(data[0].client_id);
+        if (onlyIfUnlinked && existing) {
+          saved = existing;
+        } else if (existing !== cid) {
+          let q = sb.from('oak_booking_extras').update({ client_id: cid, updated_at: new Date().toISOString() }).eq('booking_id', Number(bookingId));
+          if (onlyIfUnlinked) {
+            if (data[0].client_id === '') q = q.eq('client_id', '');
+            else q = q.is('client_id', null);
+          }
+          const r = await q.select();
+          if (r.error) throw r.error;
+          if (!r.data || !r.data.length) throw new Error('The job link changed or was not saved.');
+        }
+      } else {
+        const r = await sb.from('oak_booking_extras').insert([{ booking_id: Number(bookingId), client_id: cid, updated_at: new Date().toISOString() }]).select();
+        if (r.error) {
+          if (String(r.error.code) !== '23505') throw r.error;
+          return crmLinkBooking(bookingId, customerId, onlyIfUnlinked);
+        }
+        if (!r.data || !r.data.length) throw new Error('The job link was not saved.');
+      }
+      const key = String(bookingId);
+      feesStore[key] = Object.assign({}, feesStore[key] || {}, { clientId: saved });
+      if (extrasDb[key]) extrasDb[key].clientId = saved;
+      else extrasDb[key] = { clientId: saved };
+      const j = (state.jobs || []).find(x => String(x.id) === key);
+      if (j) j.clientId = saved;
+      try {
+        localStorage.setItem('oi_fees', JSON.stringify(feesStore));
+        save();
+      } catch (e) { console.error(e); }
+      return saved;
+    }
+
+    function crmRefresh() {
+      try {
+        updateClientSpend();
+        refreshClientDropdown();
+        renderCustomers();
+        oakFwRefresh();
+      } catch (e) { console.error(e); }
+    }
+
+    function crmBookingInfo(b, selectedId) {
+      const pkg = crmText(b.Package ?? b.package);
+      return {
+        name: b.Name ?? b.name ?? '',
+        phone: b.Phone ?? b.phone ?? '',
+        email: b.Email ?? b.email ?? '',
+        address: b.Address ?? b.address ?? '',
+        contractor: /^contractor$/i.test(pkg),
+        selectedId: selectedId || ''
+      };
+    }
+
+    function crmWarmAddress(a) { return a; }
+
+    async function crmAutoLinkNow() {
+      if (!sb || !sb || document.getElementById('admin-view').classList.contains('hidden')) return;
+      try {
+        const needsBooking = (state.jobs || []).some(j => !crmText(j.clientId));
+        const needsJunk = typeof junkJobs !== 'undefined' && junkJobs.some(j => !crmText(j.customer_id));
+        const fwSales = typeof oakFwSales === 'function' ? oakFwSales() : [];
+        const needsFirewood = fwSales.some(s => !crmText(s.customer_id) && !crmIsWalkin(s.customer_name));
+        if (!needsBooking && !needsJunk && !needsFirewood) return;
+
+        if (needsBooking) {
+          const bookings = await crmReadAll('Bookings');
+          const extras = await crmReadAll('oak_booking_extras');
+          const byBooking = new Map(extras.map(e => [String(e.booking_id), e]));
+          for (const b of bookings) {
+            const ex = byBooking.get(String(b.id));
+            const local = crmText((feesStore[String(b.id)] || {}).clientId);
+            const existing = crmText(ex && ex.client_id) || crmText(b.ClientId) || local;
+            if (crmText(ex && ex.client_id)) {
+              const j = state.jobs.find(x => String(x.id) === String(b.id));
+              if (j) j.clientId = String(ex.client_id);
+              feesStore[String(b.id)] = Object.assign({}, feesStore[String(b.id)] || {}, { clientId: String(ex.client_id) });
+              continue;
+            }
+            if (existing) {
+              await crmLinkBooking(b.id, existing, true);
+              continue;
+            }
+            if (!crmText(b.Name) && !crmText(b.Phone) && !crmText(b.Email)) continue;
+            const c = await crmResolve(crmBookingInfo(b));
+            await crmLinkBooking(b.id, c.id, true);
+          }
+        }
+        if (needsJunk) {
+          const rows = await crmReadAll('oak_junk_removal_jobs');
+          for (const j of rows) {
+            if (crmText(j.customer_id)) continue;
+            if (!crmText(j.customer_name) && !crmText(j.phone)) continue;
+            const c = await crmResolve({ name:j.customer_name, phone:j.phone, address:j.address });
+            let q = sb.from('oak_junk_removal_jobs').update({ customer_id:String(c.id) }).eq('id', j.id);
+            q = j.customer_id === '' ? q.eq('customer_id', '') : q.is('customer_id', null);
+            const r = await q.select();
+            if (r.error) throw r.error;
+            const local = junkJobs.find(x => String(x.id) === String(j.id));
+            if (local && r.data && r.data.length) local.customer_id = String(c.id);
+          }
+        }
+        if (needsFirewood) {
+          const rows = await crmReadAll('oak_firewood_sales');
+          for (const s of rows) {
+            if (crmText(s.customer_id) || crmIsWalkin(s.customer_name)) continue;
+            const c = await crmResolve({ name:s.customer_name, address:s.delivery_address });
+            let q = sb.from('oak_firewood_sales').update({ customer_id:String(c.id) }).eq('id', s.id);
+            q = s.customer_id === '' ? q.eq('customer_id', '') : q.is('customer_id', null);
+            const r = await q.select();
+            if (r.error) throw r.error;
+            if (r.data && r.data.length && window.__oakFirewood && window.__oakFirewood.linkSale) window.__oakFirewood.linkSale(s.id, String(c.id));
+          }
+        }
+      } catch (e) {
+        console.error('Automatic customer linking failed', e);
+      } finally {
+        try { save(); } catch (e) { console.error(e); }
+        crmRefresh();
+      }
+    }
+    function crmAutoLink() {
+      if (crmAutoRunning) return crmAutoRunning;
+      crmAutoRunning = crmAutoLinkNow().finally(() => { crmAutoRunning = null; });
+      return crmAutoRunning;
+    }
+
+    // Shared searchable customer picker for every job form.
+    const crmPickers = {
+      add: { select:'job-client', name:'job-name', phone:'job-phone', email:'job-email', address:'job-address' },
+      edit: { select:'ej-client', name:'ej-name', phone:'ej-phone', email:'ej-email', address:'ej-address' },
+      junk: { select:'junk-customer', name:'junk-name', phone:'junk-phone', email:'junk-email', address:'junk-address' },
+      firewood: { select:'f-customer', name:'f-walkin', phone:'f-phone', email:'f-email', address:'f-address' }
+    };
+    const crmInputClass = 'w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm';
+
+    function crmValue(id) {
+      const el = document.getElementById(id);
+      return el ? el.value : '';
+    }
+
+    function crmRenderSites(kind) {
+      const cfg = crmPickers[kind];
+      const site = document.getElementById('crm-' + kind + '-site');
+      if (!site) return;
+      const c = crmLocalCustomer(crmValue(cfg.select));
+      const sites = crmSites(c);
+      const current = crmValue(cfg.address);
+      if (sites.length > 1) {
+        site.innerHTML = '<option value="">Choose a job site address</option>' +
+          sites.map((s, i) => '<option value="' + i + '"' + (s === current ? ' selected' : '') + '>' + crmEsc(s) + '</option>').join('');
+        site.classList.remove('hidden');
+      } else {
+        site.innerHTML = '';
+        site.classList.add('hidden');
+      }
+    }
+
+    function crmFilter(kind) {
+      const cfg = crmPickers[kind];
+      const sel = document.getElementById(cfg.select);
+      const search = document.getElementById('crm-' + kind + '-search');
+      if (!sel || !search) return;
+      const query = crmName(search.value);
+      const digits = query.replace(/\D/g, '');
+      Array.from(sel.options).forEach(o => {
+        if (!o.value) { o.hidden = false; o.disabled = false; return; }
+        const c = crmLocalCustomer(o.value);
+        const hay = c ? [c.name, c.phone, c.email].concat(crmSites(c)).join(' ') : o.textContent;
+        const matched = !query || crmName(hay).includes(query) || crmName(o.textContent).includes(query) ||
+          (digits.length >= 3 && c && crmPhone(c.phone).includes(digits));
+        const keep = matched || o.value === sel.value;
+        o.hidden = !keep;
+        o.disabled = !keep;
+      });
+      const count = document.getElementById('crm-' + kind + '-results');
+      if (!count) return;
+      if (!query) { count.classList.add('hidden'); count.innerHTML = ''; return; }
+      const matches = (state.customers || []).filter(c => {
+        const hay = [c.name, c.phone, c.email].concat(crmSites(c)).join(' ');
+        return crmName(hay).includes(query) || (digits.length >= 3 && crmPhone(c.phone).includes(digits));
+      }).slice(0, 30);
+      count.innerHTML = matches.length
+        ? matches.map(c => '<button type="button" data-crm-pick="' + crmEsc(c.id) + '" class="block w-full text-left px-3 py-2 text-sm border-b border-[#3B5030] hover:bg-[#2E382B]">' +
+            crmEsc(c.name) + (c.phone ? ' <span class="text-stone-400">• ' + crmEsc(c.phone) + '</span>' : '') + '</button>').join('')
+        : '<div class="px-3 py-2 text-xs text-stone-400">No matching customer. Choose the new customer option and type the details below.</div>';
+      count.classList.remove('hidden');
+    }
+
+    function crmChosen(kind, previous) {
+      const cfg = crmPickers[kind];
+      const sel = document.getElementById(cfg.select);
+      if (!sel) return;
+      const c = crmLocalCustomer(sel.value);
+      const set = (id, value) => {
+        const el = document.getElementById(id);
+        if (el) el.value = value == null ? '' : String(value);
+      };
+      if (c) {
+        set(cfg.name, c.name || '');
+        set(cfg.phone, c.phone || '');
+        set(cfg.email, c.email || '');
+        set(cfg.address, crmSites(c)[0] || '');
+        if (kind === 'add' && c.customPrice) set('job-total', c.customPrice);
+      } else if (!sel.value) {
+        const prev = crmLocalCustomer(previous);
+        if (prev) {
+          [cfg.name, cfg.phone, cfg.email, cfg.address].forEach(id => set(id, ''));
+        }
+      }
+      sel.dataset.crmPrevious = sel.value;
+      const search = document.getElementById('crm-' + kind + '-search');
+      if (search) search.value = '';
+      crmFilter(kind);
+      crmRenderSites(kind);
+      if (kind === 'junk') {
+        const js = document.getElementById('junk-site-pick');
+        if (js) js.classList.add('hidden');
+      }
+      if (kind === 'firewood') {
+        document.getElementById('fw-form').dispatchEvent(new Event('input', { bubbles:true }));
+      }
+    }
+
+    function crmSetup(kind, initialId) {
+      const cfg = crmPickers[kind];
+      const sel = document.getElementById(cfg.select);
+      if (!sel || sel.dataset.crmReady === '1') {
+        if (sel) { crmRenderSites(kind); }
+        return;
+      }
+      sel.dataset.crmReady = '1';
+      if (kind === 'add' || kind === 'edit' || kind === 'junk' || kind === 'firewood') {
+        const current = initialId !== undefined ? String(initialId || '') : sel.value;
+        const priorOption = Array.from(sel.options).find(o => o.value === current);
+        const customers = (state.customers || []).slice().sort((a,b) => crmName(a.name).localeCompare(crmName(b.name)));
+        sel.innerHTML = '<option value="">— New customer (type a name below) —</option>' +
+          customers.map(c => '<option value="' + crmEsc(c.id) + '">' + crmEsc(c.name || '') + (c.phone ? ' • ' + crmEsc(c.phone) : '') + '</option>').join('') +
+          (current && !customers.some(c => String(c.id) === current)
+            ? '<option value="' + crmEsc(current) + '">' + crmEsc(priorOption ? priorOption.textContent : (crmValue(cfg.name) || 'Previous customer')) + '</option>' : '');
+        sel.value = current;
+      }
+      sel.dataset.crmPrevious = sel.value;
+
+      const box = document.createElement('div');
+      box.className = 'space-y-2';
+      box.dataset.crmPicker = kind;
+      const label = document.createElement('label');
+      label.htmlFor = sel.id;
+      label.className = 'block text-xs text-stone-400';
+      label.textContent = 'Customer';
+      const search = document.createElement('input');
+      search.type = 'search';
+      search.id = 'crm-' + kind + '-search';
+      search.placeholder = 'Search customers by name, phone, or email';
+      search.setAttribute('aria-label', 'Search customers');
+      search.autocomplete = 'off';
+      search.className = crmInputClass;
+      const results = document.createElement('div');
+      results.id = 'crm-' + kind + '-results';
+      results.className = 'hidden max-h-48 overflow-y-auto rounded border border-[#3B5030] bg-[#0F1410]';
+      const site = document.createElement('select');
+      site.id = 'crm-' + kind + '-site';
+      site.className = 'hidden ' + crmInputClass;
+      site.setAttribute('aria-label', 'Job site address');
+
+      // Firewood wraps its select in a label; move the picker outside that label.
+      let anchor = sel;
+      if (kind === 'junk' && sel.parentElement && sel.parentElement.querySelector('label')) anchor = sel.parentElement;
+      if (kind === 'firewood' && sel.parentElement && sel.parentElement.tagName === 'LABEL') anchor = sel.parentElement;
+      anchor.parentElement.insertBefore(box, anchor);
+      box.append(label, search, sel, results, site);
+      if (anchor !== sel) anchor.remove();
+
+      // Store previous selection before the change event.
+      sel.addEventListener('focus', () => { sel.dataset.crmPrevious = sel.value; });
+      sel.addEventListener('pointerdown', () => { sel.dataset.crmPrevious = sel.value; });
+      sel.removeAttribute('onchange');
+      if (kind === 'firewood') {
+        // The firewood form has its own add-customer button; keep it below the picker.
+      }
+      sel.addEventListener('change', e => {
+        e.stopPropagation();
+        crmChosen(kind, sel.dataset.crmPrevious || '');
+      });
+      search.addEventListener('input', e => { e.stopPropagation(); crmFilter(kind); });
+      search.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const first = results.querySelector('[data-crm-pick]');
+          if (first) first.click();
+        }
+      });
+      results.addEventListener('click', e => {
+        const b = e.target.closest('[data-crm-pick]');
+        if (!b) return;
+        const previous = sel.value;
+        sel.value = b.getAttribute('data-crm-pick');
+        crmChosen(kind, previous);
+      });
+      site.addEventListener('change', () => {
+        if (site.value === '') return;
+        const c = crmLocalCustomer(sel.value);
+        const addresses = crmSites(c);
+        const addr = document.getElementById(cfg.address);
+        if (addr && addresses[Number(site.value)] !== undefined) addr.value = addresses[Number(site.value)];
+      });
+
+      const nameEl = document.getElementById(cfg.name);
+      if (nameEl) {
+        nameEl.addEventListener('input', () => {
+          if (!sel.value) return;
+          const c = crmLocalCustomer(sel.value);
+          if (!c || crmName(nameEl.value) === crmName(c.name)) return;
+          // Typing a different customer detaches the selected one.
+          // Remove unchanged contact details so the new person is not merged into the old one.
+          sel.value = '';
+          sel.dataset.crmPrevious = '';
+          const clearSame = (id, old) => {
+            const el = document.getElementById(id);
+            if (el && crmText(old) && crmText(el.value) === crmText(old)) el.value = '';
+          };
+          // Keep details while correcting a name; phone and email matching still apply on save.
+          void clearSame;
+          crmRenderSites(kind);
+        });
+      }
+      if (kind === 'junk') {
+        const js = document.getElementById('junk-site-pick');
+        if (js) js.style.display = 'none';
+      }
+      const observer = new MutationObserver(() => {
+        if (search.value) crmFilter(kind);
+      });
+      observer.observe(sel, { childList:true });
+
+      if ((state.customers || []).length <= 0) search.classList.remove('hidden');
+      crmRenderSites(kind);
+    }
+
+    // Refresh the add-job dropdown without creating duplicate picker controls.
+    const crmOriginalRefreshDropdown = refreshClientDropdown;
+    window.refreshClientDropdown = refreshClientDropdown = function() {
+      const sel = document.getElementById('job-client');
+      if (!sel || sel.dataset.crmReady !== '1') return crmOriginalRefreshDropdown();
+      const current = sel.value;
+      const customers = (state.customers || []).slice().sort((a,b) => crmName(a.name).localeCompare(crmName(b.name)));
+      const html = '<option value="">— New customer (type a name below) —</option>' +
+        customers.map(c => '<option value="' + crmEsc(c.id) + '">' + crmEsc(c.name || '') + (c.phone ? ' • ' + crmEsc(c.phone) : '') + '</option>').join('');
+      if (sel.innerHTML !== html) {
+        sel.innerHTML = html;
+        sel.value = current;
+      }
+      crmFilterIfNeeded('add');
+    };
+    function crmFilterIfNeeded(kind) {
+      if (crmValue('crm-' + kind + '-search')) crmFilter(kind);
+    }
+
+    function crmResetAdd() {
+      const sel = document.getElementById('job-client');
+      if (sel) { sel.value = ''; sel.dataset.crmPrevious = ''; }
+      const email = document.getElementById('job-email');
+      if (email) email.value = '';
+      const search = document.getElementById('crm-add-search');
+      if (search) search.value = '';
+      crmRenderSites('add');
+    }
+
+    function crmGuard(name) {
+      const original = window[name];
+      let running = false;
+      const wrapped = async function(...args) {
+        if (running) return;
+        running = true;
+        try { return await original.apply(this, args); }
+        finally { running = false; }
+      };
+      window[name] = wrapped;
+      if (name === 'addJob') addJob = wrapped;
+      if (name === 'saveJobEdit') saveJobEdit = wrapped;
+      if (name === 'convertQuoteToJob') convertQuoteToJob = wrapped;
+    }
+    crmGuard('addJob');
+    crmGuard('saveJobEdit');
+    crmGuard('convertQuoteToJob');
+
+    const crmOriginalEdit = editJob;
+    window.editJob = editJob = function(id) {
+      const result = crmOriginalEdit(id);
+      const j = (state.jobs || []).find(x => String(x.id) === String(id));
+      if (j && document.getElementById('ej-client')) crmSetup('edit', j.clientId || '');
+      return result;
+    };
+    const crmOriginalJunkOpen = openJunkForm;
+    window.openJunkForm = openJunkForm = function(...args) {
+      const result = crmOriginalJunkOpen(...args);
+      const sel = document.getElementById('junk-customer');
+      if (sel && sel.dataset.crmReady === '1') {
+        // Rebuild options for each opening while retaining the picker.
+        const current = sel.value;
+        const customers = (state.customers || []).slice().sort((a,b) => crmName(a.name).localeCompare(crmName(b.name)));
+        sel.innerHTML = '<option value="">— New customer (type a name below) —</option>' +
+          customers.map(c => '<option value="' + crmEsc(c.id) + '">' + crmEsc(c.name || '') + (c.phone ? ' • ' + crmEsc(c.phone) : '') + '</option>').join('');
+        if (current && !customers.some(c => String(c.id) === current)) {
+          sel.insertAdjacentHTML('beforeend', '<option value="' + crmEsc(current) + '">Previous customer</option>');
+        }
+        sel.value = current;
+        sel.dataset.crmPrevious = current;
+        const search = document.getElementById('crm-junk-search');
+        if (search) search.value = '';
+        crmFilter('junk');
+        crmRenderSites('junk');
+      } else {
+        crmSetup('junk');
+      }
+      const c = crmLocalCustomer(sel ? sel.value : '');
+      const email = document.getElementById('junk-email');
+      if (email) email.value = c ? (c.email || '') : '';
+      return result;
+    };
+
+    const crmOriginalLoadBookings = loadBookings;
+    window.loadBookings = loadBookings = async function(...args) {
+      // Start automatic linking without making the original load wait for every customer.
+      const result = await crmOriginalLoadBookings(...args);
+      crmAutoLink();
+      return result;
+    };
+
+    // Preserve customers created while the initial customer list was loading.
+    const crmOriginalLoadCustomers = loadCustomers;
+    window.loadCustomers = loadCustomers = async function(...args) {
+      await crmQueue;
+      const result = await crmOriginalLoadCustomers(...args);
+      try {
+        if (sb) {
+          const rows = await crmReadAll('Customers');
+          let changed = false;
+          rows.forEach(row => {
+            if (!state.customers.some(c => String(c.id) === String(row.id))) {
+              state.customers.push(mapCustomerRow(row));
+              changed = true;
+            }
+          });
+          if (changed) { save(); crmRefresh(); }
+        }
+      } catch (e) { console.error(e); }
+      if (!document.getElementById('admin-view').classList.contains('hidden')) crmRefresh();
+      return result;
+    };
+
+    // Customer history should follow an explicit link, even when another customer has a similar name.
+    window.jobsForCustomer = jobsForCustomer = function(c) {
+      const cName = crmName(c.name);
+      const cPhone = crmPhone(c.phone);
+      return (state.jobs || []).filter(j => {
+        if (crmText(j.clientId)) {
+          if (String(j.clientId) === String(c.id)) return true;
+          if ((state.customers || []).some(x => String(x.id) === String(j.clientId))) return false;
+        }
+        const jName = crmName(j.name);
+        if (jName && cName && (jName === cName || jName.includes(cName) || cName.includes(jName))) return true;
+        return !!(cPhone && crmPhone(j.phone) && crmPhone(j.phone) === cPhone);
+      });
+    };
+
+    crmSetup('add');
+    crmSetup('junk');
 
 </script>
 </body>
