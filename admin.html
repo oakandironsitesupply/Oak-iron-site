@@ -10,7 +10,8 @@
   <script>
     const SUPABASE_URL = 'https://ribqztgrxvnjsehchjph.supabase.co';
     const SUPABASE_KEY = 'sb_publishable_pLFT-wV3uKWNDquv-hb0jQ_u1V6RN8c';
-    const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    // All admin data calls go through the signed-in admin client (set below, same session as Firewood).
+    let sb = null;
 tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui','sans-serif'] } } } };</script>
   <style>.tab-active { background: #4A633C; color: white; border-color: #628050; }</style>
 </head>
@@ -19,11 +20,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
   <div id="login-screen" class="min-h-screen flex items-center justify-center">
     <div class="bg-[#1A2018] p-8 rounded-2xl border border-[#3B5030] w-full max-w-sm text-center">
       <h1 class="text-xl font-black text-white mb-2">Oak & Iron Admin</h1>
-      <p class="text-xs text-stone-400 mb-4">Enter your Supabase admin email and password to use all sections, including Firewood.</p>
-      <input id="fw-main-email" type="email" placeholder="Admin email" autocomplete="username" class="w-full px-4 py-3 mb-3 rounded-xl bg-[#0F1410] border border-[#3B5030] text-white" />
+      <p class="text-xs text-stone-400 mb-4">Sign in with your admin email and password.</p>
+      <input id="fw-main-email" type="email" placeholder="Admin email" required autocomplete="username" class="w-full px-4 py-3 mb-3 rounded-xl bg-[#0F1410] border border-[#3B5030] text-white" />
       <input id="pw" type="password" placeholder="Password" class="w-full px-4 py-3 rounded-xl bg-[#0F1410] border border-[#3B5030] text-white mb-3" onkeydown="if(event.key==='Enter')checkPw()" />
       <button onclick="checkPw()" class="w-full py-3 rounded-xl bg-[#4A633C] text-white font-bold">Enter</button>
-      <p class="text-xs text-stone-500 mt-3">You can still use your previous password by leaving the email blank.</p>
       <p id="pw-error" class="text-xs text-red-400 mt-2 hidden">Incorrect password</p>
     </div>
   </div>
@@ -45,6 +45,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           <button onclick="switchTab('quotes')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Quotes</button>
           <button onclick="switchTab('messages')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Messages</button>
           <button onclick="switchTab('reports')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Reports</button>
+          <button type="button" id="admin-signout" class="px-3 py-1 rounded text-sm font-bold border border-[#3B5030] text-stone-300 hover:bg-[#232B21]">Sign out</button>
 
         </div>
       </div>
@@ -347,19 +348,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       job.feesTotal = job.overage + job.daysFee + job.boardsFee;
     }
 
-    function checkPw() {
-      // Current password remains oakiron2026 until you change it
-      if (document.getElementById('pw').value === 'oakiron2026') {
-        document.getElementById('login-screen').classList.add('hidden');
-        document.getElementById('admin-view').classList.remove('hidden');
-        renderAll();
-      loadBookings();
-      loadCustomers();
-      setInterval(loadBookings, 30000);
-      } else {
-        document.getElementById('pw-error').classList.remove('hidden');
-      }
-    }
+    // The old page password is removed. Sign-in is handled by the Supabase admin login below.
+    function checkPw() {}
 
     function switchTab(t) {
       ['fleet','jobs','customers','firewood','quotes','messages','reports','completed'].forEach(id => {
@@ -375,6 +365,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     async function loadCustomers() {
       try {
         const { data, error } = await sb.from('Customers').select('*');
+        if (error) console.error('Load customers error', error);
         if (!error && data) {
           state.customers = data.map(c => ({
             id: c.id || c.Id,
@@ -384,30 +375,40 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             preferredContact: c.PreferredContact || c.preferredContact || 'Phone',
             type: c.Type || c.type || 'Homeowner',
             balance: c.Balance || c.balance || 0,
-            customPrice: c.CustomPrice || c.customPrice || null,
+            customPrice: c['Custom price'] ?? c.CustomPrice ?? c.customPrice ?? null,
             addresses: c.Addresses || c.addresses || [],
             notes: c.Notes || c.notes || ''
           }));
           save();
         }
-      } catch(e) { console.log('Customers table not ready yet', e); }
+      } catch(e) { console.error('Load customers failed', e); }
+    }
+
+    function customerRow(c) {
+      return {
+        id: c.id,
+        Name: c.name,
+        Phone: c.phone || '',
+        Email: c.email || '',
+        PreferredContact: c.preferredContact || 'Phone',
+        Type: c.type || 'Homeowner',
+        Balance: c.balance || 0,
+        'Custom price': c.customPrice ?? null,
+        Addresses: c.addresses || [],
+        Notes: c.notes || ''
+      };
     }
 
     async function saveCustomerToDb(c) {
       try {
-        await sb.from('Customers').upsert({
-          id: c.id,
-          Name: c.name,
-          Phone: c.phone || '',
-          Email: c.email || '',
-          PreferredContact: c.preferredContact || 'Phone',
-          Type: c.type || 'Homeowner',
-          Balance: c.balance || 0,
-          CustomPrice: c.customPrice,
-          Addresses: c.addresses || [],
-          Notes: c.notes || ''
-        }, { onConflict: 'id' });
-      } catch(e) { console.log('Customer save to DB failed', e); }
+        const { error } = await sb.from('Customers').upsert(customerRow(c), { onConflict: 'id' });
+        if (error) throw error;
+        return true;
+      } catch(e) {
+        console.error('Customer save to DB failed', e);
+        alert('This customer was not saved to the database: ' + (e.message || e) + '. Check your connection and save again.');
+        return false;
+      }
     }
 
     async function loadBookings() {
@@ -933,9 +934,17 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       }
     }
 
-    function deleteCustomer(id) {
+    async function deleteCustomer(id) {
       const confirm = prompt('Type DELETE to confirm:');
       if (confirm !== 'DELETE') return;
+      try {
+        const { error } = await sb.from('Customers').delete().eq('id', id);
+        if (error) throw error;
+      } catch (e) {
+        console.error('Customer delete failed', e);
+        alert('This customer could not be deleted from the database: ' + (e.message || e));
+        return;
+      }
       state.customers = state.customers.filter(c => c.id !== id);
       save();
       renderCustomers();
@@ -1477,6 +1486,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     const fwDb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
       auth: { storageKey: 'oak-iron-firewood-auth', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false }
     });
+    // One sign-in for the whole admin page: every admin data call uses this signed-in client.
+    sb = fwDb;
     const $ = id => document.getElementById(id);
     const esc = v => String(v ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
     const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -1828,30 +1839,45 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       } finally { button.disabled = false; }
     });
 
-    const originalCheckPw = checkPw;
     let mainLoggingIn = false;
+    let adminStarted = false;
+    let bookingsTimer = null;
+
+    function showAdmin() {
+      $('login-screen').classList.add('hidden');
+      $('admin-view').classList.remove('hidden');
+      if (adminStarted) return;
+      adminStarted = true;
+      renderAll();
+      loadBookings();
+      loadCustomers();
+      if (!bookingsTimer) bookingsTimer = setInterval(loadBookings, 30000);
+    }
+
+    function showLogin(message) {
+      $('admin-view').classList.add('hidden');
+      $('login-screen').classList.remove('hidden');
+      if (message) {
+        $('pw-error').textContent = message;
+        $('pw-error').classList.remove('hidden');
+      }
+    }
+
     window.checkPw = checkPw = async function() {
       const email = $('fw-main-email').value.trim();
+      const err = $('pw-error');
+      err.classList.add('hidden');
       if (!email) {
-        const wasHidden = $('admin-view').classList.contains('hidden');
-        originalCheckPw();
-        if (!$('admin-view').classList.contains('hidden') && wasHidden) startFirewood();
+        err.textContent = 'Enter your admin email and password.';
+        err.classList.remove('hidden');
         return;
       }
       if (mainLoggingIn) return;
       mainLoggingIn = true;
-      const err = $('pw-error');
-      err.classList.add('hidden');
       try {
-        await login(email,$('pw').value);
+        await login(email, $('pw').value);
         $('pw').value = '';
-        const wasHidden = $('admin-view').classList.contains('hidden');
-        $('login-screen').classList.add('hidden');
-        $('admin-view').classList.remove('hidden');
-        renderAll();
-        loadBookings();
-        loadCustomers();
-        if (wasHidden) setInterval(loadBookings,30000);
+        showAdmin();
         started = true;
         await loadSales();
       } catch(e) {
@@ -1859,6 +1885,31 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         err.classList.remove('hidden');
       } finally { mainLoggingIn = false; }
     };
+
+    async function adminSignOut() {
+      const {error} = await fwDb.auth.signOut({scope:'local'});
+      if (error) return alert(error.message);
+      location.reload();
+    }
+    $('admin-signout').onclick = adminSignOut;
+
+    // Stay signed in across reloads.
+    async function restoreAdminSession() {
+      try {
+        const {data,error} = await fwDb.auth.getSession();
+        if (error) throw error;
+        if (!data || !data.session) return;
+        await verifySession(data.session);
+        showAdmin();
+        started = true;
+        await loadSales();
+      } catch(e) {
+        console.error('Saved sign-in could not be used', e);
+        try { await fwDb.auth.signOut({scope:'local'}); } catch (_) {}
+        showLogin('Please sign in again.');
+      }
+    }
+    restoreAdminSession();
 
     $('fw-signout').onclick = async () => {
       const {error} = await fwDb.auth.signOut({scope:'local'});
@@ -1878,7 +1929,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           closeForm();
           refreshAll();
           // Never leave the dashboard open after its signed-in session ends.
-          if ($('fw-main-email').value.trim()) {
+          {
             $('admin-view').classList.add('hidden');
             $('login-screen').classList.remove('hidden');
             location.reload();
@@ -2034,10 +2085,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       if (!name || !name.trim()) return;
       const c = {id:Date.now().toString(),name:name.trim(),phone:'',email:'',preferredContact:'Phone',type:'Homeowner',balance:0,customPrice:null,addresses:[],jobs:[]};
       try {
-        const {error} = await sb.from('Customers').upsert({
-          id:c.id,Name:c.name,Phone:'',Email:'',PreferredContact:'Phone',Type:'Homeowner',
-          Balance:0,CustomPrice:null,Addresses:[],Notes:''
-        },{onConflict:'id'});
+        const {error} = await sb.from('Customers').upsert(customerRow(c),{onConflict:'id'});
         if (error) throw error;
         state.customers.push(c);
         save();

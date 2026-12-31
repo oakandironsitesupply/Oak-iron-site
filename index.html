@@ -477,7 +477,7 @@
       const dateInput = document.getElementById('date');
       if (!dateInput) return;
       try {
-        const { data } = await sb.from('Bins').select('*');
+        const { data } = await sb.rpc('oak_public_bin_status');
         const bins = data || [];
         const availableCount = bins.filter(b => b.Status === 'yard' || b.status === 'yard').length;
         const statusEl = document.getElementById('avail-status');
@@ -496,7 +496,7 @@
     async function updateBinAvailability() {
       // Check Supabase for bin status
       try {
-        const { data } = await sb.from('Bins').select('*');
+        const { data } = await sb.rpc('oak_public_bin_status');
         if (data && data.length) {
           state.bins = data.map(b => ({ id: b.id, status: b.status || 'yard', jobId: b.job_id }));
         }
