@@ -53,8 +53,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     </div>
 
     <div class="p-4 max-w-6xl mx-auto">
-      <div id="sales-summary" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-5"></div>
-      <div id="dashboard-weight" class="mb-5"></div>
+      <div id="dashboard-weight" class="mb-5 hidden"></div>
       <!-- FLEET -->
       <div id="tab-fleet" class="space-y-4">
         <button onclick="clearAllData()" class="text-xs px-3 py-1 rounded border border-red-800 text-red-300">Clear All Data</button>
@@ -273,17 +272,35 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
 
       <!-- MESSAGES -->
       <div id="tab-messages" class="hidden space-y-4">
-        <h2 class="font-black text-lg">Messages & Notes</h2>
+        <h2 class="font-black text-lg">Messages &amp; Notes</h2>
         <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-2">
+          <select id="msg-recipient" aria-label="Message recipient" onchange="gvRecipientChanged()" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+            <option value="">Select a job or customer...</option>
+          </select>
+          <div class="flex gap-2">
+            <input id="msg-phone" type="tel" aria-label="Customer phone number" placeholder="Customer phone number" oninput="gvUpdateLinks()" onchange="gvNormalizeInput()" class="min-w-0 flex-1 px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+            <button type="button" id="msg-copy-phone" onclick="gvCopyNumber()" class="shrink-0 px-3 py-2 rounded border border-[#3B5030] text-xs">Copy Number</button>
+          </div>
+          <p id="msg-phone-hint" class="text-xs text-red-400 empty:hidden"></p>
           <select id="msg-template" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" onchange="fillTemplate()">
             <option value="">Select template...</option>
+            <option value="confirmation">Booking confirmation</option>
             <option value="drop">Dumpster delivered</option>
             <option value="pickup">Pickup scheduled</option>
             <option value="overage">Overage notice</option>
+            <option value="invoice">Invoice</option>
             <option value="custom">Custom message</option>
           </select>
-          <textarea id="msg-body" rows="3" placeholder="Message text..." class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm"></textarea>
-          <button onclick="logMessage()" class="px-4 py-2 rounded bg-[#4A633C] text-white text-sm font-bold">Log Message</button>
+          <textarea id="msg-body" rows="4" placeholder="Message text..." oninput="gvUpdateLinks()" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm"></textarea>
+          <a id="msg-gv" role="button" href="https://voice.google.com/u/0/messages" target="_blank" rel="noopener noreferrer" onclick="return gvSend('app', event)" class="block text-center w-full px-4 py-3 rounded bg-[#4A633C] text-white text-sm font-bold">Send via Google Voice</a>
+          <a id="msg-gv-web" role="button" href="https://voice.google.com/u/0/messages" target="_blank" rel="noopener noreferrer" onclick="return gvSend('web', event)" class="block text-center w-full px-4 py-2 rounded border border-[#4A633C] text-[#A3C78C] text-sm">Open in Google Voice web</a>
+          <p class="text-xs text-stone-400">Enter the customer's number in Google Voice, then paste your message and press send. If you use Copy Number first, tap Copy Message afterward to copy the message again. The CRM records the message when you open Google Voice; it cannot tell whether you pressed send.</p>
+          <div class="flex flex-wrap items-center gap-3 pt-1">
+            <button type="button" onclick="logMessage()" class="px-4 py-2 rounded border border-[#3B5030] text-sm font-bold">Log Message</button>
+            <button type="button" id="msg-copy-body" onclick="gvCopyBody()" class="text-xs underline text-[#A3C78C]">Copy Message</button>
+            <a id="msg-sms" href="#" class="hidden text-xs underline text-[#A3C78C]">Text with phone app</a>
+            <a id="msg-email" href="#" class="hidden text-xs underline text-[#A3C78C]">Email</a>
+          </div>
         </div>
         <div id="messages-list" class="space-y-2 text-sm"></div>
       </div>
@@ -291,6 +308,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       <!-- REPORTS -->
       <div id="tab-reports" class="hidden space-y-4">
         <h2 class="font-black text-lg">Reports</h2>
+        <div id="sales-summary" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3"></div>
         <div id="period-reports" class="space-y-4"></div>
         <div id="reports-content" class="grid sm:grid-cols-3 gap-4"></div>
       </div>
@@ -356,6 +374,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     function saveFees() {
       try {
         localStorage.setItem('oi_fees', JSON.stringify(feesStore));
+        scheduleExtrasPush();
       } catch (e) {
         console.error('Storage full', e);
         alert('Could not save photo — storage is full. Try a smaller image or remove an older photo.');
@@ -452,7 +471,6 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('tab-active'));
       event.target.classList.add('tab-active');
       if (t === 'reports') renderReports();
-      document.getElementById('dashboard-weight').classList.toggle('hidden', t === 'reports');
     }
 
     
@@ -693,6 +711,264 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       }
     }
 
+
+    // ===== Device sync (site-v15) =====
+    // Job extras, fleet, and messages live in Supabase so every admin device shows the same thing.
+    // oi_fees and oi_admin stay as a local backup copy.
+    const EXTRA_FIELDS = {
+      bin: 'bin', pickupDate: 'pickup_date', extraDays: 'extra_days', boards: 'boards', material: 'material',
+      paymentStatus: 'payment_status', invoiceNum: 'invoice_num', recurringNotes: 'recurring_notes',
+      overageBilled: 'overage_billed', clientId: 'client_id', contractorMonthly: 'contractor_monthly',
+      contractorSwap: 'contractor_swap', contractorNotes: 'contractor_notes', notes: 'notes'
+    };
+    const EXTRA_SKIP = ['weight', 'scaleReceipt', 'overage', 'daysFee', 'boardsFee', 'feesTotal'];
+    let extrasDb = {};
+    let extrasReady = false;
+    let binsDbReady = false;
+    let syncPushTimer = null;
+    let syncRunning = false;
+
+    function syncEmpty(v) {
+      return v === null || v === undefined || v === '' || v === '—' || v === false;
+    }
+    function syncDefaultish(key, v) {
+      if (syncEmpty(v)) return true;
+      if ((key === 'extraDays' || key === 'boards') && Number(v) === 0) return true;
+      if (key === 'paymentStatus' && v === 'Unpaid') return true;
+      return false;
+    }
+    function extrasFromRow(r) {
+      const f = {};
+      Object.keys(EXTRA_FIELDS).forEach(k => { if (r[EXTRA_FIELDS[k]] !== null && r[EXTRA_FIELDS[k]] !== undefined) f[k] = r[EXTRA_FIELDS[k]]; });
+      if (f.extraDays != null) f.extraDays = Number(f.extraDays) || 0;
+      if (f.boards != null) f.boards = Number(f.boards) || 0;
+      if (f.contractorMonthly != null) f.contractorMonthly = Number(f.contractorMonthly);
+      if (f.contractorSwap != null) f.contractorSwap = Number(f.contractorSwap);
+      if (r.extra && typeof r.extra === 'object') Object.keys(r.extra).forEach(k => { if (!(k in f)) f[k] = r.extra[k]; });
+      return f;
+    }
+    function extrasToRow(bookingId, f) {
+      const row = { booking_id: Number(bookingId), updated_at: new Date().toISOString() };
+      Object.keys(EXTRA_FIELDS).forEach(k => {
+        let v = f[k];
+        if (v === undefined) v = null;
+        if (k === 'bin' && (v === '—' || v === '')) v = null;
+        if ((k === 'extraDays' || k === 'boards' || k === 'contractorMonthly' || k === 'contractorSwap') && v !== null) {
+          v = Number(v);
+          if (!Number.isFinite(v)) v = null;
+        }
+        if (k === 'overageBilled' && v !== null) v = !!v;
+        row[EXTRA_FIELDS[k]] = v;
+      });
+      const extra = {};
+      Object.keys(f).forEach(k => { if (!(k in EXTRA_FIELDS) && !EXTRA_SKIP.includes(k)) extra[k] = f[k]; });
+      row.extra = extra;
+      return row;
+    }
+
+    // Load extras, upload local-only values into empty DB fields, then use the DB values.
+    async function syncExtrasFromDb(bookingIds) {
+      const { data, error } = await sb.from('oak_booking_extras').select('*');
+      if (error || !data) { console.error('Load job extras failed', error); extrasReady = false; return; }
+      extrasReady = true;
+      const byId = {};
+      data.forEach(r => { byId[String(r.booking_id)] = r; });
+      const writes = [];
+      const ids = new Set(bookingIds.map(String).concat(Object.keys(feesStore || {})));
+      ids.forEach(id => {
+        if (!bookingIds.map(String).includes(id)) return;
+        const local = feesStore[id] || {};
+        const row = byId[id];
+        if (!row) {
+          const hasLocal = Object.keys(local).some(k => !EXTRA_SKIP.includes(k) && k !== 'scaleReceipt' && !syncEmpty(local[k]));
+          if (hasLocal) writes.push(extrasToRow(id, local));
+          return;
+        }
+        const db = extrasFromRow(row);
+        const merged = Object.assign({}, local);
+        let push = false;
+        const keys = new Set(Object.keys(db).concat(Object.keys(local)));
+        keys.forEach(k => {
+          if (EXTRA_SKIP.includes(k)) return;
+          const dv = db[k], lv = local[k];
+          if (!syncEmpty(dv) && !(syncDefaultish(k, dv) && !syncDefaultish(k, lv))) {
+            merged[k] = dv;
+          } else if (!syncDefaultish(k, lv)) {
+            merged[k] = lv;
+            push = true;
+          } else if (dv !== undefined) {
+            merged[k] = dv;
+          }
+        });
+        // Keep local photo/weight backups untouched.
+        ['weight', 'scaleReceipt'].forEach(k => { if (local[k] !== undefined) merged[k] = local[k]; });
+        feesStore[id] = merged;
+        if (push) writes.push(extrasToRow(id, merged));
+      });
+      if (writes.length) {
+        backupLocalState('before job extras upload');
+        const { error: upErr } = await sb.from('oak_booking_extras').upsert(writes, { onConflict: 'booking_id' });
+        if (upErr) console.error('Job extras upload failed', upErr);
+      }
+      // Database is the source of truth for display.
+      const fresh = writes.length ? await sb.from('oak_booking_extras').select('*') : { data, error: null };
+      const rows = (!fresh.error && fresh.data) ? fresh.data : data;
+      extrasDb = {};
+      rows.forEach(r => { extrasDb[String(r.booking_id)] = extrasFromRow(r); });
+      Object.keys(extrasDb).forEach(id => {
+        const local = feesStore[id] || {};
+        const next = Object.assign({}, extrasDb[id]);
+        ['weight', 'scaleReceipt'].forEach(k => { if (local[k] !== undefined) next[k] = local[k]; });
+        feesStore[id] = next;
+      });
+      try { localStorage.setItem('oi_fees', JSON.stringify(feesStore)); } catch (e) { console.error(e); }
+    }
+
+    function scheduleExtrasPush() {
+      if (syncPushTimer) clearTimeout(syncPushTimer);
+      syncPushTimer = setTimeout(pushExtrasToDb, 300);
+    }
+    async function pushExtrasToDb() {
+      syncPushTimer = null;
+      if (!sb) return;
+      const jobIds = (state.jobs || []).map(j => String(j.id));
+      const rows = Object.keys(feesStore || {}).filter(id => jobIds.includes(String(id))).map(id => extrasToRow(id, feesStore[id] || {}));
+      if (!rows.length) return;
+      try {
+        const { error } = await sb.from('oak_booking_extras').upsert(rows, { onConflict: 'booking_id' });
+        if (error) throw error;
+      } catch (e) { console.error('Saving job extras to the database failed', e); }
+    }
+
+    // Fleet
+    function binLabel(b) { return b.Label || ('BIN-' + String(b.id).padStart(2, '0')); }
+    async function syncBinsFromDb() {
+      const { data, error } = await sb.from('Bins').select('*').order('id', { ascending: true });
+      if (error || !data) { console.error('Load fleet failed', error); binsDbReady = false; return; }
+      const localBins = Array.isArray(state.bins) ? state.bins : [];
+      if (!data.length) {
+        const source = localBins.length ? localBins : [
+          { id: 'BIN-01', status: 'yard' }, { id: 'BIN-02', status: 'yard' }, { id: 'BIN-03', status: 'yard' }
+        ];
+        backupLocalState('before fleet upload');
+        const rows = source.map(b => ({ Label: String(b.id), Status: b.status || 'yard', Job_id: b.jobId != null ? String(b.jobId) : null, Job_name: b.jobName || null }));
+        const { error: insErr } = await sb.from('Bins').insert(rows);
+        if (insErr) { console.error('Fleet upload failed', insErr); return; }
+      } else {
+        const labels = data.map(binLabel);
+        const missing = localBins.filter(b => b && b.id && !labels.includes(String(b.id)));
+        if (missing.length) {
+          const { error: missErr } = await sb.from('Bins').insert(missing.map(b => ({ Label: String(b.id), Status: b.status || 'yard', Job_id: b.jobId != null ? String(b.jobId) : null, Job_name: b.jobName || null })));
+          if (missErr) console.error('Fleet upload failed', missErr);
+        }
+        // A local bin marked on site, while the database still has it untouched in the yard, is copied up.
+        for (const d of data) {
+          const l = localBins.find(b => b && String(b.id) === binLabel(d));
+          if (!l) continue;
+          const dbUntouched = (d.Status || 'yard') === 'yard' && (d.Job_id === null || d.Job_id === undefined || d.Job_id === '');
+          if (dbUntouched && l.status && l.status !== 'yard') {
+            const { error: upErr } = await sb.from('Bins').update({ Status: l.status, Job_id: l.jobId != null ? String(l.jobId) : null, Job_name: l.jobName || null }).eq('id', d.id);
+            if (upErr) console.error('Fleet status upload failed', upErr);
+          }
+        }
+      }
+      const again = await sb.from('Bins').select('*').order('id', { ascending: true });
+      if (again.error || !again.data) return;
+      binsDbReady = true;
+      state.bins = again.data.map(b => ({
+        id: binLabel(b), dbId: b.id, status: b.Status || 'yard',
+        jobId: b.Job_id || null, jobName: b.Job_name || null
+      })).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      save();
+    }
+
+    async function updateBinStatus(binId, status, jobId) {
+      try {
+        const bin = (state.bins || []).find(b => String(b.id) === String(binId));
+        const patch = { Status: status, Job_id: jobId != null ? String(jobId) : null, Job_name: status === 'yard' ? null : ((bin && bin.jobName) || null) };
+        let q = sb.from('Bins').update(patch);
+        q = bin && bin.dbId != null ? q.eq('id', bin.dbId) : q.eq('Label', String(binId));
+        const { error } = await q;
+        if (error) throw error;
+      } catch(e) { console.error('Bin update failed', e); }
+    }
+
+    // Messages
+    function messageKey(m) { return String(m.time || m.logged_at || '') + '|' + String(m.template || '') + '|' + String(m.body || ''); }
+    async function syncMessagesFromDb() {
+      const { data, error } = await sb.from('oak_admin_messages').select('*').order('created_at', { ascending: false });
+      if (error || !data) { console.error('Load messages failed', error); return; }
+      const local = Array.isArray(state.messages) ? state.messages : [];
+      const dbKeys = new Set(data.map(r => messageKey(r)));
+      const missing = local.filter(m => m && m.body && !dbKeys.has(messageKey(m)));
+      if (missing.length) {
+        backupLocalState('before messages upload');
+        const { error: insErr } = await sb.from('oak_admin_messages').insert(missing.map(m => ({ logged_at: m.time || '', template: m.template || '', body: m.body || '' })));
+        if (insErr) console.error('Messages upload failed', insErr);
+      }
+      const again = missing.length ? await sb.from('oak_admin_messages').select('*').order('created_at', { ascending: false }) : { data, error: null };
+      const rows = (!again.error && again.data) ? again.data : data;
+      const dbMessages = rows.map(r => ({ id: r.id, time: r.logged_at || '', template: r.template || 'Note', body: r.body || '' }));
+      const keys = new Set(dbMessages.map(messageKey));
+      const stillLocal = missing.filter(m => !keys.has(messageKey(m)));
+      if (!dbMessages.length && !stillLocal.length && local.length && missing.length) return;
+      state.messages = dbMessages.concat(stillLocal);
+      save();
+      renderMessages();
+    }
+
+    async function saveMessageToDb(m) {
+      try {
+        const { error } = await sb.from('oak_admin_messages').insert([{ logged_at: m.time || '', template: m.template || '', body: m.body || '' }]);
+        if (error) throw error;
+      } catch (e) {
+        console.error('Message save to database failed', e);
+        alert('This message was saved on this device but not to the database: ' + (e.message || e) + '. It will be uploaded next time the CRM loads.');
+      }
+    }
+
+    async function syncSharedData() {
+      if (syncRunning || !sb) return;
+      syncRunning = true;
+      try {
+        const ids = (state.jobs || []).map(j => j.id);
+        await syncExtrasFromDb(ids);
+        // Re-apply extras to the jobs on screen.
+        (state.jobs || []).forEach(j => {
+          const f = feesStore[j.id] || {};
+          j.clientId = f.clientId || '';
+          j.bin = f.bin || '—';
+          j.extraDays = f.extraDays || 0;
+          j.boards = f.boards || 0;
+          j.pickupDate = f.pickupDate || '';
+          j.material = f.material || '';
+          j.paymentStatus = f.paymentStatus || 'Unpaid';
+          j.invoiceNum = f.invoiceNum || '';
+          j.recurringNotes = f.recurringNotes || '';
+          j.overageBilled = f.overageBilled || false;
+          recalcJobFees(j);
+        });
+        await syncBinsFromDb();
+        applyBinAssignments();
+        await syncMessagesFromDb();
+        save();
+        renderFleet();
+        renderJobWeightViews();
+        renderCustomers();
+        refreshWeightTotals();
+      } catch (e) {
+        console.error('Device sync failed', e);
+      } finally { syncRunning = false; }
+    }
+
+    function applyBinAssignments() {
+      state.bins.forEach(b => {
+        const linked = (state.jobs || []).find(j => j.bin === b.id && !['complete', 'completed', 'cancelled', 'canceled'].includes(String(j.status || '').toLowerCase()));
+        if (linked) { b.status = 'on-site'; b.jobId = linked.id; b.jobName = linked.name; }
+        else if (b.jobId != null && !(state.jobs || []).some(j => String(j.id) === String(b.jobId))) { b.jobId = null; b.jobName = null; }
+      });
+    }
+
     async function loadBookings() {
       const { data, error } = await sb.from('Bookings').select('*').order('id', { ascending: false });
       if (error) console.error('Load bookings error', error);
@@ -740,14 +1016,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         });
         state.jobs.forEach(j => { if (j.weight) recalcJobFees(j); });
         save();
-        // Restore bin status from jobs
-        state.bins.forEach(b => { b.status = 'yard'; b.jobId = null; b.jobName = null; });
-        state.jobs.forEach(j => {
-          if (j.bin && j.bin !== '—') {
-            const bin = state.bins.find(b => b.id === j.bin);
-            if (bin) { bin.status = 'on-site'; bin.jobId = j.id; bin.jobName = j.name; }
-          }
-        });
+        await syncSharedData();
         updateClientSpend();
         refreshClientDropdown();
         renderJobWeightViews();
@@ -848,11 +1117,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
 
     
     
-    async function updateBinStatus(binId, status, jobId) {
-      try {
-        await sb.from('Bins').upsert({ id: binId, Status: status, Job_id: jobId }, { onConflict: 'id' });
-      } catch(e) { console.log('Bin update failed', e); }
-    }
+    // updateBinStatus is defined with the device sync code below.
 
     function editJob(id) {
       const j = state.jobs.find(x => String(x.id) === String(id));
@@ -1239,6 +1504,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               <div>Custom Notes: ${feesStore[j.id]?.contractorNotes || '—'}</div>
             </div>
           ` : ''}
+          <div>${gvTextButton('job:' + j.id)}</div>
         </div>
       `).join('') || '<p class="text-stone-500 text-sm">No completed jobs yet.</p>';
     }
@@ -1283,6 +1549,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             ${j.invoiceNum ? `<span class="px-2 py-1 rounded bg-[#232B21]">Inv: ${j.invoiceNum}</span>` : ''}
             ${j.overage > 0 ? `<span class="px-2 py-1 rounded bg-red-900/50">Overage: $${j.overage}${j.overageBilled?' (billed)':''}</span>` : ''}
           </div>
+          <div>${gvTextButton('job:' + j.id)}</div>
           ${j.recurringNotes ? `<div class="text-xs text-stone-400 italic">Schedule: ${j.recurringNotes}</div>` : ''}
           <div class="flex flex-wrap items-center gap-2">
             <select onchange="assignBin('${j.id}', this.value)" class="text-xs px-2 py-1 rounded bg-[#232B21] border border-[#3B5030]">
@@ -1454,6 +1721,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           <div class="text-xs text-stone-400 mt-1" style="white-space:pre-line;overflow-wrap:anywhere" data-customer-billing>Billing Address: ${customerBillingText(c.billingAddress) ? customerAddressHtml(customerBillingText(c.billingAddress)) : 'Not added'}</div>
           <div class="text-xs text-[#A3C78C] mt-1">Total spent: $${(c.totalSpent||0).toFixed(2)} • ${(c.jobCount||0)} jobs</div>
           <div class="text-xs text-stone-400 mt-0.5">Total weight: ${((c.totalWeight||0)/2000).toFixed(2)} tons (${(c.totalWeight||0).toLocaleString()} lbs)</div>
+          ${gvTextButton('customer:' + c.id)}
           <button onclick="event.stopPropagation(); deleteCustomer('${c.id}')" class="mt-2 text-xs px-2 py-1 rounded border border-red-800 text-red-300 hover:bg-red-900/50">Delete</button>
         </div>
       `).join('') || '<p class="text-stone-500">No customers yet. Click "+ New Customer" to add one.</p>';
@@ -1713,15 +1981,19 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const el = document.getElementById('messages-list');
       el.innerHTML = state.messages.map(m => `
         <div class="bg-[#1A2018] p-3 rounded-xl border border-[#3B5030]">
-          <div class="text-xs text-stone-400">${m.time} • ${m.template || 'Note'}</div>
-          <div class="text-sm mt-1">${m.body}</div>
+          <div class="text-xs text-stone-400">${customerAddressHtml(m.time)} • ${customerAddressHtml(m.template || 'Note')}</div>
+          <div class="text-sm mt-1" style="white-space:pre-wrap;overflow-wrap:anywhere">${customerAddressHtml(m.body)}</div>
         </div>
       `).join('') || '<p class="text-stone-500">No messages logged.</p>';
     }
 
     function fillTemplate() {
       const t = document.getElementById('msg-template').value;
-      if (TEMPLATES[t]) document.getElementById('msg-body').value = TEMPLATES[t];
+      const sel = document.getElementById('msg-recipient');
+      const r = sel && typeof gvRecipient === 'function' ? gvRecipient(sel.value) : null;
+      if (t && t !== 'custom' && typeof gvCompose === 'function') document.getElementById('msg-body').value = gvCompose(t, r);
+      else if (TEMPLATES[t]) document.getElementById('msg-body').value = TEMPLATES[t];
+      if (typeof gvUpdateLinks === 'function') gvUpdateLinks();
     }
 
     function logMessage() {
@@ -1729,6 +2001,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       if (!body) return;
       state.messages.unshift({ time: new Date().toLocaleString(), template: document.getElementById('msg-template').value, body });
       save();
+      saveMessageToDb(state.messages[0]);
       document.getElementById('msg-body').value = '';
       document.getElementById('msg-template').value = '';
       renderMessages();
@@ -2132,7 +2405,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           + '<div class="text-xs '+(r.status==='requested'?'text-[#D96D3B] font-bold':'text-stone-400')+'">'+esc(labels[r.status] || r.status)
           + (r.status==='converted' && num(r.conversion_count)>1?' ('+esc(r.conversion_count)+' sales)':'')+'</div></div>'
           + '<div class="flex gap-3 flex-wrap text-xs"><a class="underline text-[#A3C78C]" href="tel:'+esc(dial)+'">Call '+esc(r.phone)+'</a>'
-          + '<a class="underline text-[#A3C78C]" href="sms:'+esc(dial)+'">Text</a>'
+          + gvTextButton('firewood:'+r.id)
+          + '<a class="underline text-stone-400" href="sms:'+esc(gvNormalizePhone(r.phone) || dial)+'">Text with phone app</a>'
           + (r.email?'<a class="underline text-[#A3C78C]" href="mailto:'+esc(r.email)+'">'+esc(r.email)+'</a>':'')+'</div>'
           + '<div class="text-xs text-stone-400">'+'<b>Delivery address:</b> '+esc(r.delivery_address)
           + (r.contacted_at?' • Last contacted '+esc(interestDate(r.contacted_at)):'')+'</div>'
@@ -2409,6 +2683,11 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       loadQuotes();
       loadJunkJobs();
       if (!bookingsTimer) bookingsTimer = setInterval(loadBookings, 30000);
+      if (!window.__oakSyncFocus) {
+        window.__oakSyncFocus = true;
+        document.addEventListener('visibilitychange', () => { if (!document.hidden && adminStarted) loadBookings(); });
+        window.addEventListener('focus', () => { if (adminStarted) loadBookings(); });
+      }
     }
 
     function showLogin(message) {
@@ -2507,6 +2786,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       if (t === 'firewood' && signedIn) loadSales();
       if (t === 'firewood') renderList();
       if (t === 'junk') renderJunk();
+      if (t === 'messages' && typeof gvRefreshRecipients === 'function') gvRefreshRecipients();
       renderSummary();
     };
 
@@ -2768,6 +3048,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='firewood-sales-'+today()+'.csv'; a.click();
       setTimeout(()=>URL.revokeObjectURL(a.href),1000);
     };
+    window.__oakFirewoodInterest = id => interests.find(r => String(r.id) === String(id));
     window.__oakFirewood = { sales: () => sales, ready: () => ready, refresh: () => refreshAll(), modalOpen: () => modalCustomer };
   })();
   
@@ -2905,6 +3186,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           '</div>' +
           (j.notes ? '<div class="text-xs text-stone-400" style="white-space:pre-line;overflow-wrap:anywhere">' + junkEsc(j.notes) + '</div>' : '') +
           '<div class="flex flex-wrap gap-2 pt-1">' +
+            gvTextButton('junk:' + j.id) +
             (j.status !== 'Complete' ? '<button type="button" onclick="setJunkStatus(\'' + junkEsc(j.id) + '\',\'Complete\')" class="px-3 py-1 rounded bg-[#4A633C] text-white text-xs font-bold">Mark Complete</button>' : '<button type="button" onclick="setJunkStatus(\'' + junkEsc(j.id) + '\',\'Scheduled\')" class="px-3 py-1 rounded border border-[#3B5030] text-xs">Reopen</button>') +
             '<button type="button" onclick="openJunkForm(\'' + junkEsc(j.id) + '\')" class="px-3 py-1 rounded border border-[#3B5030] text-xs">Edit</button>' +
             (j.status !== 'Cancelled' ? '<button type="button" onclick="setJunkStatus(\'' + junkEsc(j.id) + '\',\'Cancelled\')" class="px-3 py-1 rounded border border-[#3B5030] text-xs text-stone-300">Cancel Job</button>' : '') +
@@ -3217,6 +3499,351 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           chart + table +
         '</div>';
     }
+
+
+    // The official Google Voice iPhone association supports /mobileapp/open.
+    // No confirmed Google Voice link prefills both a text recipient and the message.
+    const GV_APP_URL = 'https://voice.google.com/mobileapp/open';
+    const GV_WEB_URL = 'https://voice.google.com/u/0/messages';
+    let gvLastLog = null;
+    let gvGenerated = null;
+
+    function gvEscape(v) {
+      return String(v ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    }
+    function gvNormalizePhone(value) {
+      const raw = String(value ?? '').trim();
+      if (!raw || !/^\+?[\d\s().-]+$/.test(raw)) return '';
+      const digits = raw.replace(/\D/g, '');
+      if (digits.length === 10 && !raw.startsWith('+')) return /^[2-9]/.test(digits) ? '+1' + digits : '';
+      if (digits.length === 11 && digits.startsWith('1')) return /^1[2-9]/.test(digits) ? '+' + digits : '';
+      if (raw.startsWith('+') && !raw.startsWith('+1') && digits.length >= 8 && digits.length <= 15 && digits[0] !== '0') return '+' + digits;
+      return '';
+    }
+    function gvDate(v) {
+      if (!v) return '';
+      const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/);
+      return m ? Number(m[2]) + '/' + Number(m[3]) + '/' + m[1] : String(v);
+    }
+    function gvMoney(v) {
+      const n = Number(v);
+      return '$' + (Number.isFinite(n) ? n : 0).toFixed(2);
+    }
+    function gvIsCompleted(j) {
+      return ['complete','completed'].includes(String(j.status || '').toLowerCase());
+    }
+    function gvSameName(a, b) {
+      const x = String(a || '').trim().toLowerCase();
+      return !!x && x === String(b || '').trim().toLowerCase();
+    }
+    function gvRecipient(key) {
+      key = String(key || '');
+      const split = key.indexOf(':');
+      if (split < 0) return null;
+      const type = key.slice(0, split), id = key.slice(split + 1);
+      const customers = state.customers || [];
+      if (type === 'job' || type === 'junk') {
+        const list = type === 'job' ? (state.jobs || []) : junkJobs;
+        const j = list.find(x => String(x.id) === id);
+        if (!j) return null;
+        const cid = type === 'job' ? j.clientId : j.customer_id;
+        const rawName = type === 'job' ? (j.name || '') : (j.customer_name || '');
+        const linked = cid != null && cid !== '' ? customers.find(x => String(x.id) === String(cid)) : null;
+        const name = type === 'junk' ? junkName(j) : (rawName || (linked && linked.name) || '');
+        const c = linked && (type === 'junk' || gvSameName(linked.name, name)) ? linked :
+          customers.find(x => gvSameName(x.name, name)) || linked || null;
+        // The phone stored on the job belongs to that job's contact.
+        const phone = j.phone || (c && c.phone) || '';
+        const email = c && (gvSameName(c.name, name) || (phone && gvNormalizePhone(phone) === gvNormalizePhone(c.phone))) ? (c.email || '') : '';
+        return {
+          key, kind:type, name, phone, email,
+          date:type === 'job' ? (j.date || '') : (j.job_date || ''),
+          pickupDate:type === 'job' ? (j.pickupDate || '') : '',
+          address:j.address || (c ? customerFirstJobSite(c) : ''),
+          bin:type === 'job' && j.bin && j.bin !== '—' ? String(j.bin) : '',
+          price:type === 'job' ? j.total : j.price,
+          fees:type === 'job' ? (Number(j.feesTotal) || 0) : 0,
+          overage:type === 'job' ? (Number(j.overage) || 0) : 0,
+          invoice:type === 'job' ? (j.invoiceNum || '') : '',
+          completed:type === 'job' ? gvIsCompleted(j) : j.status === 'Complete'
+        };
+      }
+      if (type === 'customer') {
+        const c = customers.find(x => String(x.id) === id);
+        if (!c) return null;
+        return {key, kind:type, name:c.name || '', phone:c.phone || '', email:c.email || '',
+          date:'', pickupDate:'', address:customerFirstJobSite(c), bin:'', price:null, fees:0, overage:0, invoice:'', completed:false};
+      }
+      if (type === 'firewood') {
+        const r = typeof window.__oakFirewoodInterest === 'function' ? window.__oakFirewoodInterest(id) : null;
+        if (!r) return gvFirewoodCache && gvFirewoodCache.key === key ? gvFirewoodCache : null;
+        const out = {key, kind:type, name:r.customer_name || '', phone:r.phone || '', email:r.email || '',
+          date:'', pickupDate:'', address:r.delivery_address || '', bin:'', price:null, fees:0, overage:0, invoice:'', completed:false};
+        gvFirewoodCache = out;
+        return out;
+      }
+      return null;
+    }
+    let gvFirewoodCache = null;
+
+    function gvIsIOS() {
+      const ua = navigator.userAgent || '';
+      return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    }
+    function gvRefreshRecipients() {
+      const sel = document.getElementById('msg-recipient');
+      if (!sel) return;
+      const current = sel.value;
+      let html = '<option value="">Select a job or customer...</option>';
+      const add = (value, label) => { html += '<option value="' + gvEscape(value) + '">' + gvEscape(label) + '</option>'; };
+      (state.jobs || []).forEach(j => add('job:' + j.id, (j.name || 'Customer') + ' — ' + (j.package || 'Dumpster') + (j.date ? ' — ' + gvDate(j.date) : '') + (gvIsCompleted(j) ? ' — Completed' : '')));
+      junkJobs.forEach(j => add('junk:' + j.id, junkName(j) + ' — Junk removal — ' + gvDate(j.job_date)));
+      (state.customers || []).forEach(c => add('customer:' + c.id, (c.name || 'Customer') + ' — Customer'));
+      if (gvFirewoodCache) add(gvFirewoodCache.key, gvFirewoodCache.name + ' — Firewood');
+      if (sel.innerHTML !== html) {
+        const tmp = document.createElement('select');
+        tmp.innerHTML = html;
+        if (sel.innerHTML !== tmp.innerHTML) {
+          sel.innerHTML = html;
+          sel.value = current;
+        }
+      }
+      gvUpdateLinks();
+    }
+    function gvCompose(t, r) {
+      const base = Object.assign({confirmation:'Your booking is confirmed.', invoice:'Your invoice is ready.'}, TEMPLATES);
+      if (!r) return base[t] || '';
+      const where = r.address ? ' at ' + r.address : '';
+      const bin = r.bin ? ' (' + r.bin + ')' : '';
+      const hasPrice = r.price != null && r.price !== '';
+      let text = '';
+      if (t === 'confirmation') {
+        const service = r.kind === 'junk' ? 'junk removal' : r.kind === 'firewood' ? 'firewood delivery' : 'dumpster';
+        text = 'Your ' + service + ' is booked' + (r.date ? ' for ' + gvDate(r.date) : '') + where + '.';
+        if (r.bin) text += ' Bin: ' + r.bin + '.';
+        if (hasPrice) text += ' Price: ' + gvMoney(r.price) + '.';
+      } else if (t === 'drop') {
+        text = r.kind === 'junk' ? 'Your junk removal' + where + ' is complete.' :
+          r.kind === 'firewood' ? 'Your firewood has been delivered' + where + '.' :
+          'Your dumpster' + bin + ' has been delivered' + where + '.';
+      } else if (t === 'pickup') {
+        text = 'Pickup' + (r.bin ? ' for ' + r.bin : '') + ' is scheduled' + (r.pickupDate ? ' for ' + gvDate(r.pickupDate) : '') + where + '. Please ensure the area is clear.';
+      } else if (t === 'overage') {
+        text = TEMPLATES.overage + (r.address ? ' Job site: ' + r.address + '.' : '') + (r.overage > 0 ? ' Overage: ' + gvMoney(r.overage) + '.' : '');
+      } else if (t === 'invoice') {
+        text = 'Your invoice' + (r.invoice ? ' ' + r.invoice : '') + (r.date ? ' for ' + gvDate(r.date) : '') + where +
+          (hasPrice ? ' is ' + gvMoney((Number(r.price) || 0) + (Number(r.fees) || 0)) + '.' : ' is ready.');
+        if (hasPrice && r.fees > 0) text += ' This includes ' + gvMoney(r.fees) + ' in extra fees.';
+      } else if (t === 'custom') {
+        return '';
+      }
+      return 'Hi ' + (r.name || 'there') + ', ' + text.charAt(0).toLowerCase() + text.slice(1) + ' — Oak & Iron';
+    }
+    function gvExpand(text, r) {
+      if (!r) return text;
+      const values = {
+        name:r.name, customer:r.name, date:gvDate(r.date), address:r.address, bin:r.bin,
+        price:r.price != null && r.price !== '' ? gvMoney(r.price) : '',
+        pickup:gvDate(r.pickupDate), pickup_date:gvDate(r.pickupDate), invoice:r.invoice, phone:gvNormalizePhone(r.phone) || r.phone
+      };
+      return String(text).replace(/\{\{?\s*([a-z_]+)\s*\}?\}/gi, (whole, k) => {
+        const key = k.toLowerCase();
+        return Object.prototype.hasOwnProperty.call(values, key) ? String(values[key] || '') : whole;
+      });
+    }
+    function gvRecipientChanged() {
+      const r = gvRecipient(document.getElementById('msg-recipient').value);
+      document.getElementById('msg-phone').value = r ? (gvNormalizePhone(r.phone) || r.phone || '') : '';
+      const t = document.getElementById('msg-template').value;
+      const body = document.getElementById('msg-body');
+      if (t && t !== 'custom') {
+        body.value = gvCompose(t, r);
+        gvGenerated = body.value;
+      } else if (r) {
+        if (body.value === gvGenerated || !body.value.trim()) {
+          body.value = 'Hi ' + (r.name || 'there') + ', ';
+          gvGenerated = body.value;
+        }
+        body.value = gvExpand(body.value, r);
+      }
+      gvUpdateLinks();
+    }
+    function gvNormalizeInput() {
+      const el = document.getElementById('msg-phone');
+      const phone = gvNormalizePhone(el.value);
+      if (phone) el.value = phone;
+      gvUpdateLinks();
+    }
+    function gvUpdateLinks() {
+      const phoneEl = document.getElementById('msg-phone');
+      if (!phoneEl) return;
+      const phone = gvNormalizePhone(phoneEl.value);
+      const r = gvRecipient(document.getElementById('msg-recipient').value);
+      const body = gvExpand(document.getElementById('msg-body').value, r);
+      const sms = document.getElementById('msg-sms');
+      const email = document.getElementById('msg-email');
+      sms.classList.toggle('hidden', !phone);
+      if (phone) sms.href = 'sms:' + phone + '&body=' + encodeURIComponent(body);
+      else sms.removeAttribute('href');
+      email.classList.toggle('hidden', !(r && r.email));
+      if (r && r.email) email.href = 'mailto:' + encodeURIComponent(r.email).replace(/%40/g,'@') + '?subject=' + encodeURIComponent('Oak & Iron') + '&body=' + encodeURIComponent(body);
+      else email.removeAttribute('href');
+      document.getElementById('msg-phone-hint').textContent = phoneEl.value.trim() && !phone ? 'Check this phone number. Use a 10-digit US number.' : '';
+      document.getElementById('msg-gv').href = gvIsIOS() ? GV_APP_URL : GV_WEB_URL;
+    }
+    function gvToast(message, bad) {
+      let el = document.getElementById('gv-toast');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'gv-toast';
+        el.setAttribute('role','status');
+        el.setAttribute('aria-live','polite');
+        el.style.cssText = 'position:fixed;left:50%;bottom:20px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);box-sizing:border-box;padding:12px 16px;border-radius:12px;background:#232B21;color:#fff;border:1px solid #A3C78C;z-index:10000;font-size:14px;text-align:center;pointer-events:none;box-shadow:0 4px 16px #0008;';
+        document.body.appendChild(el);
+      }
+      el.style.borderColor = bad ? '#f87171' : '#A3C78C';
+      el.textContent = message;
+      el.classList.remove('hidden');
+      clearTimeout(gvToast.timer);
+      gvToast.timer = setTimeout(() => el.classList.add('hidden'), 6000);
+    }
+    function gvFallbackCopy(text) {
+      const active = document.activeElement;
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly','');
+      ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px;';
+      document.body.appendChild(ta);
+      let ok = false;
+      try {
+        ta.focus({preventScroll:true});
+        ta.select();
+        ta.setSelectionRange(0, ta.value.length);
+        ok = !!document.execCommand('copy');
+      } catch (e) { ok = false; }
+      ta.remove();
+      try { if (active && active.focus) active.focus({preventScroll:true}); } catch (e) {}
+      return ok;
+    }
+    function gvCopy(text, successMessage) {
+      const show = ok => gvToast(ok ? successMessage : 'Could not copy automatically. Select and copy the text in the Messages tab.', !ok);
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          return Promise.resolve(navigator.clipboard.writeText(text)).then(() => { show(true); return true; }, () => {
+            const ok = gvFallbackCopy(text);
+            show(ok);
+            return ok;
+          });
+        }
+      } catch (e) {}
+      const ok = gvFallbackCopy(text);
+      show(ok);
+      return Promise.resolve(ok);
+    }
+    function gvCopyNumber() {
+      const phone = gvNormalizePhone(document.getElementById('msg-phone').value);
+      if (!phone) return gvToast('Enter a valid phone number first.', true);
+      return gvCopy(phone, 'Phone number copied');
+    }
+    function gvCopyBody() {
+      const r = gvRecipient(document.getElementById('msg-recipient').value);
+      const body = gvExpand(document.getElementById('msg-body').value, r).trim();
+      if (!body) return gvToast('Enter a message first.', true);
+      return gvCopy(body, "Message copied — paste in Google Voice if it isn't filled in");
+    }
+    function gvSend(mode, ev) {
+      const r = gvRecipient(document.getElementById('msg-recipient').value);
+      const bodyEl = document.getElementById('msg-body');
+      const body = gvExpand(bodyEl.value, r).trim();
+      const phone = gvNormalizePhone(document.getElementById('msg-phone').value);
+      if (!body || !phone) {
+        if (ev) ev.preventDefault();
+        gvToast(!phone ? 'Select a customer or enter a valid phone number.' : 'Enter a message first.', true);
+        return false;
+      }
+      bodyEl.value = body;
+      document.getElementById('msg-phone').value = phone;
+      gvUpdateLinks();
+      gvCopy(body, "Message copied — paste in Google Voice if it isn't filled in");
+      const url = mode === 'app' && gvIsIOS() ? GV_APP_URL : GV_WEB_URL;
+      const link = ev && ev.currentTarget;
+      if (link && link.tagName === 'A') {
+        // A direct tap on a link gives iOS the best chance to open the app.
+        link.href = url;
+      } else {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+
+      const now = Date.now();
+      const signature = phone + '\n' + body;
+      // Switching to the web option right away reopens the same message without logging it twice.
+      if (!(gvLastLog && gvLastLog.signature === signature && now - gvLastLog.time < 5000)) {
+        const m = {
+          time:new Date(now).toLocaleString(),
+          template:'sent via Google Voice',
+          body:'To ' + (r && r.name ? r.name + ' ' : '') + '(' + phone + '): ' + body
+        };
+        state.messages.unshift(m);
+        gvLastLog = {signature, time:now};
+        try { save(); } catch (e) { console.error(e); }
+        // Start the database save before leaving; do not delay opening Google Voice.
+        try { Promise.resolve(saveMessageToDb(m)).catch(e => console.error(e)); } catch (e) { console.error(e); }
+        renderMessages();
+      }
+      return true;
+    }
+    function gvTextButton(key) {
+      return '<button type="button" data-gv-text="' + gvEscape(key) + '" class="text-xs px-3 py-1 rounded bg-[#4A633C] text-white font-bold">Text via Google Voice</button>';
+    }
+    function gvPrepare(key) {
+      let r = gvRecipient(key);
+      if (!r) { gvToast('This customer could not be found.', true); return; }
+      if (r.kind === 'customer') {
+        const c = state.customers.find(x => 'customer:' + x.id === key);
+        const jobs = (state.jobs || []).filter(j => {
+          if (j.clientId != null && j.clientId !== '') {
+            return String(j.clientId) === String(c.id) && (gvSameName(j.name, c.name) || !!(gvNormalizePhone(j.phone) && gvNormalizePhone(j.phone) === gvNormalizePhone(c.phone)));
+          }
+          return gvSameName(j.name, c.name) || !!(gvNormalizePhone(j.phone) && gvNormalizePhone(j.phone) === gvNormalizePhone(c.phone));
+        });
+        const chosen = jobs.find(j => !gvIsCompleted(j) && !['cancelled','canceled'].includes(String(j.status || '').toLowerCase())) || jobs[0];
+        if (chosen) { key = 'job:' + chosen.id; r = gvRecipient(key); }
+      }
+      gvRefreshRecipients();
+      document.getElementById('msg-recipient').value = key;
+      let template = 'confirmation';
+      if (r.kind === 'firewood') template = 'custom';
+      else if (r.completed) template = 'invoice';
+      else if (r.kind === 'job' && ['delivered','on-site','on site','active'].includes(String(((state.jobs || []).find(j => 'job:' + j.id === key) || {}).status || '').toLowerCase())) template = 'drop';
+      const body = document.getElementById('msg-body');
+      document.getElementById('msg-template').value = template;
+      body.value = template === 'custom' ? 'Hi ' + (r.name || 'there') + ', this is Keith from Oak & Iron about your firewood request.' : gvCompose(template, r);
+      gvGenerated = body.value;
+      document.getElementById('msg-phone').value = gvNormalizePhone(r.phone) || r.phone || '';
+      ['fleet','jobs','junk','customers','firewood','quotes','messages','reports','completed'].forEach(id => {
+        document.getElementById('tab-'+id).classList.toggle('hidden', id !== 'messages');
+      });
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('tab-active', b.getAttribute('onclick') === "switchTab('messages')"));
+      const dash = document.getElementById('dashboard-weight');
+      renderMessages();
+      gvUpdateLinks();
+      window.scrollTo({top:0,behavior:'auto'});
+    }
+    document.addEventListener('click', function(e) {
+      const b = e.target && e.target.closest ? e.target.closest('[data-gv-text]') : null;
+      if (!b) return;
+      e.preventDefault();
+      e.stopPropagation();
+      gvPrepare(b.getAttribute('data-gv-text'));
+    }, true);
+
+    document.querySelectorAll('#msg-gv, #msg-gv-web').forEach(el => {
+      el.addEventListener('keydown', e => {
+        if (e.key === ' ') { e.preventDefault(); el.click(); }
+      });
+      el.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); });
+    });
+    gvUpdateLinks();
 
 </script>
 </body>
