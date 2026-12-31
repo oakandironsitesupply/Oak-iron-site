@@ -247,7 +247,25 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       overage: 'Weight ticket is ready. Overage will be billed at $95/ton.'
     };
 
-    let state = JSON.parse(localStorage.getItem('oi_admin') || 'null') || {
+    // Keep a copy of this browser's saved CRM data before anything else can rewrite it.
+    let oiAdminRaw = null;
+    try { oiAdminRaw = localStorage.getItem('oi_admin'); } catch (e) { oiAdminRaw = null; }
+    function backupLocalState(reason) {
+      try {
+        const raw = localStorage.getItem('oi_admin');
+        const fees = localStorage.getItem('oi_fees');
+        if (raw == null && fees == null) return;
+        const key = 'oi_admin_backup_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        localStorage.setItem(key, JSON.stringify({ savedAt: new Date().toISOString(), reason: reason || '', oi_admin: raw, oi_fees: fees }));
+        const keys = Object.keys(localStorage).filter(k => k.startsWith('oi_admin_backup_')).sort();
+        while (keys.length > 5) localStorage.removeItem(keys.shift());
+      } catch (e) { console.error('Backup failed', e); }
+    }
+    backupLocalState('page load');
+
+    let parsedAdmin = null;
+    try { parsedAdmin = oiAdminRaw ? JSON.parse(oiAdminRaw) : null; } catch (e) { console.error('Saved CRM data could not be read', e); parsedAdmin = null; }
+    let state = parsedAdmin || {
       bins: [
         { id: 'BIN-01', status: 'yard', jobId: null },
         { id: 'BIN-02', status: 'yard', jobId: null },
@@ -364,26 +382,147 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
 
     
+    function mapCustomerRow(c) {
+      return {
+        id: c.id || c.Id,
+        name: c.Name || c.name,
+        phone: c.Phone || c.phone || '',
+        email: c.Email || c.email || '',
+        preferredContact: c.PreferredContact || c.preferredContact || 'Phone',
+        type: c.Type || c.type || 'Homeowner',
+        balance: c.Balance || c.balance || 0,
+        customPrice: c['Custom price'] ?? c.CustomPrice ?? c.customPrice ?? null,
+        addresses: c.Addresses || c.addresses || [],
+        notes: c.Notes || c.notes || ''
+      };
+    }
+
+    function sameCustomer(a, b) {
+      if (a == null || b == null) return false;
+      if (String(a.id) === String(b.id)) return true;
+      const an = String(a.name || '').trim().toLowerCase();
+      const bn = String(b.name || '').trim().toLowerCase();
+      const ap = String(a.phone || '').replace(/\D/g, '');
+      const bp = String(b.phone || '').replace(/\D/g, '');
+      return !!an && an === bn && !!ap && ap === bp;
+    }
+
+    function ensureStateLists() {
+      if (!Array.isArray(state.customers)) state.customers = [];
+      if (!Array.isArray(state.quotes)) state.quotes = [];
+      if (!Array.isArray(state.messages)) state.messages = [];
+      if (!Array.isArray(state.jobs)) state.jobs = [];
+      if (!Array.isArray(state.bins)) state.bins = [];
+    }
+
+    // Customers: upload any customer that is only in this browser, then show the database list
+    // plus any local customer that could not be uploaded. An empty or failed database read
+    // never removes customers that are already saved in this browser.
     async function loadCustomers() {
+      ensureStateLists();
+      const localCustomers = state.customers.slice();
       try {
         const { data, error } = await sb.from('Customers').select('*');
-        if (error) console.error('Load customers error', error);
-        if (!error && data) {
-          state.customers = data.map(c => ({
-            id: c.id || c.Id,
-            name: c.Name || c.name,
-            phone: c.Phone || c.phone || '',
-            email: c.Email || c.email || '',
-            preferredContact: c.PreferredContact || c.preferredContact || 'Phone',
-            type: c.Type || c.type || 'Homeowner',
-            balance: c.Balance || c.balance || 0,
-            customPrice: c['Custom price'] ?? c.CustomPrice ?? c.customPrice ?? null,
-            addresses: c.Addresses || c.addresses || [],
-            notes: c.Notes || c.notes || ''
-          }));
-          save();
+        if (error || !data) {
+          console.error('Load customers error', error);
+          return;
         }
+        const dbCustomers = data.map(mapCustomerRow);
+        const missing = localCustomers.filter(c => c && c.name && !dbCustomers.some(d => sameCustomer(c, d)));
+        const failed = [];
+        for (const c of missing) {
+          try {
+            const row = customerRow(c);
+            if (row.id === undefined || row.id === null || row.id === '' || !/^\d+$/.test(String(row.id))) delete row.id;
+            const { error: upErr } = await sb.from('Customers').upsert(row, { onConflict: 'id' });
+            if (upErr) throw upErr;
+          } catch (e) {
+            console.error('Customer upload failed', e);
+            failed.push(c);
+          }
+        }
+        let finalRows = dbCustomers;
+        if (missing.length) {
+          const again = await sb.from('Customers').select('*');
+          if (!again.error && again.data) finalRows = again.data.map(mapCustomerRow);
+          else failed.push(...missing.filter(c => !failed.includes(c)));
+        }
+        const stillLocal = localCustomers.filter(c => c && c.name && !finalRows.some(d => sameCustomer(c, d)));
+        const merged = finalRows.concat(stillLocal);
+        // Never replace a non-empty local list with an empty result.
+        if (!merged.length && localCustomers.length) return;
+        if (missing.length || stillLocal.length) backupLocalState('before customer merge');
+        state.customers = merged;
+        save();
       } catch(e) { console.error('Load customers failed', e); }
+    }
+
+    function quoteRow(q) {
+      return {
+        id: String(q.id),
+        name: q.name || '',
+        phone: q.phone || '',
+        amount: q.amount == null ? '' : String(q.amount),
+        note: q.note || '',
+        status: q.status || 'Sent',
+        quote_date: q.date || ''
+      };
+    }
+
+    function mapQuoteRow(r) {
+      return {
+        id: String(r.id),
+        name: r.name || '',
+        phone: r.phone || '',
+        amount: r.amount == null ? '' : String(r.amount),
+        note: r.note || '',
+        status: r.status || 'Sent',
+        date: r.quote_date || r.date || ''
+      };
+    }
+
+    async function saveQuoteToDb(q) {
+      try {
+        const { error } = await sb.from('Quotes').upsert(quoteRow(q), { onConflict: 'id' });
+        if (error) throw error;
+        return true;
+      } catch (e) {
+        console.error('Quote save to DB failed', e);
+        return false;
+      }
+    }
+
+    // Quotes: same merge rule. Local-only quotes are uploaded. A failed or empty read
+    // never clears quotes already saved in this browser.
+    async function loadQuotes() {
+      ensureStateLists();
+      const localQuotes = state.quotes.slice();
+      try {
+        const { data, error } = await sb.from('Quotes').select('*').order('created_at', { ascending: false });
+        if (error || !data) {
+          console.error('Load quotes error', error);
+          return;
+        }
+        const dbQuotes = data.map(mapQuoteRow);
+        const missing = localQuotes.filter(q => q && q.id != null && !dbQuotes.some(d => String(d.id) === String(q.id)));
+        const failed = [];
+        for (const q of missing) {
+          const ok = await saveQuoteToDb(q);
+          if (!ok) failed.push(q);
+        }
+        let finalRows = dbQuotes;
+        if (missing.length) {
+          const again = await sb.from('Quotes').select('*').order('created_at', { ascending: false });
+          if (!again.error && again.data) finalRows = again.data.map(mapQuoteRow);
+        }
+        const stillLocal = localQuotes.filter(q => q && q.id != null && !finalRows.some(d => String(d.id) === String(q.id)));
+        const merged = finalRows.concat(stillLocal);
+        if (!merged.length && localQuotes.length) return;
+        if (missing.length || stillLocal.length) backupLocalState('before quote merge');
+        state.quotes = merged;
+        save();
+        renderQuotes();
+      } catch (e) { console.error('Load quotes failed', e); }
     }
 
     function customerRow(c) {
@@ -561,6 +700,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
 
     function clearAllData() {
       if (!confirm('Clear all local data? This removes sample jobs.')) return;
+      backupLocalState('before clear all data');
       localStorage.removeItem('oi_admin');
       location.reload();
     }
@@ -1277,10 +1417,19 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
 
     
-    function deleteQuote(id) {
+    async function deleteQuote(id) {
       const confirm = prompt('Type DELETE to confirm:');
       if (confirm !== 'DELETE') return;
-      state.quotes = state.quotes.filter(q => q.id !== id);
+      try {
+        const { error } = await sb.from('Quotes').delete().eq('id', String(id));
+        if (error) throw error;
+      } catch (e) {
+        console.error('Quote delete failed', e);
+        alert('This quote could not be deleted from the database: ' + (e.message || e));
+        return;
+      }
+      backupLocalState('before quote delete');
+      state.quotes = state.quotes.filter(q => String(q.id) !== String(id));
       save();
       renderQuotes();
     }
@@ -1318,6 +1467,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         status: 'Sent', date: new Date().toLocaleDateString()
       });
       save();
+      saveQuoteToDb(state.quotes[0]);
       document.getElementById('q-name').value = '';
       document.getElementById('q-phone').value = '';
       document.getElementById('q-amount').value = '';
@@ -1343,6 +1493,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         if (error) throw error;
         q.status = 'Converted';
         save();
+        saveQuoteToDb(q);
         await loadBookings();
         alert('Quote converted to job');
       } catch(e) {
@@ -1352,9 +1503,12 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
 
     function updateQuoteStatus(id, status) {
-      const q = state.quotes.find(x => x.id === id);
-      if (q) q.status = status;
-      save();
+      const q = state.quotes.find(x => String(x.id) === String(id));
+      if (q) {
+        q.status = status;
+        save();
+        saveQuoteToDb(q);
+      }
     }
 
     function renderMessages() {
@@ -2044,6 +2198,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       renderAll();
       loadBookings();
       loadCustomers();
+      loadQuotes();
       if (!bookingsTimer) bookingsTimer = setInterval(loadBookings, 30000);
     }
 
