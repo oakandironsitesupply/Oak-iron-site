@@ -72,7 +72,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             <input id="job-name" placeholder="Customer name" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
             <input id="job-phone" placeholder="Phone" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           </div>
-          <input id="job-address" placeholder="Address" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+          <input id="job-address" placeholder="Job Site Address" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <div class="grid sm:grid-cols-3 gap-2">
             <select id="job-package" class="px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
               <option value="Weekend Warrior">Weekend Warrior - $325</option>
@@ -382,6 +382,15 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
 
     
+    function customerBillingText(v) {
+      if (v == null) return '';
+      if (typeof v === 'object') return [v.street, v.city, v.state, v.zip].filter(Boolean).join(', ');
+      return String(v);
+    }
+    function customerAddressHtml(v) {
+      return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+    }
+
     function mapCustomerRow(c) {
       return {
         id: c.id || c.Id,
@@ -393,6 +402,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         balance: c.Balance || c.balance || 0,
         customPrice: c['Custom price'] ?? c.CustomPrice ?? c.customPrice ?? null,
         addresses: c.Addresses || c.addresses || [],
+        billingAddress: customerBillingText(c.BillingAddress ?? c.billingAddress ?? ''),
         notes: c.Notes || c.notes || ''
       };
     }
@@ -446,6 +456,29 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           const again = await sb.from('Customers').select('*');
           if (!again.error && again.data) finalRows = again.data.map(mapCustomerRow);
           else failed.push(...missing.filter(c => !failed.includes(c)));
+        }
+        // Keep and upload billing addresses that exist only in this browser.
+        let billingChanged = false;
+        for (const d of finalRows) {
+          const l = state.customers.find(c => c && sameCustomer(c, d)) || localCustomers.find(c => c && sameCustomer(c, d));
+          if (!l) continue;
+          const localBilling = customerBillingText(l.billingAddress);
+          const needsSync = l.billingAddressPending
+            ? localBilling !== d.billingAddress
+            : (!d.billingAddress && !!localBilling);
+          if (!needsSync) continue;
+          if (!billingChanged) backupLocalState('before billing address merge');
+          billingChanged = true;
+          d.billingAddress = localBilling;
+          try {
+            const { data: updated, error: billingError } = await sb.from('Customers')
+              .update({ BillingAddress: localBilling }).eq('id', d.id).select('id');
+            if (billingError) throw billingError;
+            if (!updated || !updated.length) throw new Error('Billing address was not saved');
+          } catch (e) {
+            console.error('Billing address upload failed', e);
+            d.billingAddressPending = true;
+          }
         }
         const stillLocal = localCustomers.filter(c => c && c.name && !finalRows.some(d => sameCustomer(c, d)));
         const merged = finalRows.concat(stillLocal);
@@ -526,7 +559,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
 
     function customerRow(c) {
-      return {
+      const row = {
         id: c.id,
         Name: c.name,
         Phone: c.phone || '',
@@ -538,12 +571,20 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         Addresses: c.addresses || [],
         Notes: c.notes || ''
       };
+      // Older local records may not have this field. Do not clear the database value for those.
+      if (c.billingAddress !== undefined && c.billingAddress !== null) row.BillingAddress = customerBillingText(c.billingAddress);
+      return row;
     }
 
     async function saveCustomerToDb(c) {
       try {
-        const { error } = await sb.from('Customers').upsert(customerRow(c), { onConflict: 'id' });
+        const row = customerRow(c);
+        const { error } = await sb.from('Customers').upsert(row, { onConflict: 'id' });
         if (error) throw error;
+        if (c.billingAddressPending && row.BillingAddress === customerBillingText(c.billingAddress)) {
+          delete c.billingAddressPending;
+          try { save(); } catch (e) { console.error('Local customer save failed', e); }
+        }
         return true;
       } catch(e) {
         console.error('Customer save to DB failed', e);
@@ -1285,7 +1326,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         alert('This customer could not be deleted from the database: ' + (e.message || e));
         return;
       }
-      state.customers = state.customers.filter(c => c.id !== id);
+      state.customers = state.customers.filter(c => String(c.id) !== String(id));
       save();
       renderCustomers();
     }
@@ -1308,7 +1349,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               ${c.balance > 0 ? `<div class="text-xs text-red-400 mt-1">Balance: $${c.balance.toFixed(2)}</div>` : ''}
             </div>
           </div>
-          <div class="text-xs text-stone-500 mt-2">${(c.addresses||[]).length} address(es) • ${c.customPrice ? 'Custom: $'+c.customPrice : 'Standard pricing'}</div>
+          <div class="text-xs text-stone-500 mt-2">${(c.addresses||[]).length} Job Site Address(es) • ${c.customPrice ? 'Custom: $'+c.customPrice : 'Standard pricing'}</div>
+          <div class="text-xs text-stone-400 mt-1" style="white-space:pre-line;overflow-wrap:anywhere" data-customer-billing>Billing Address: ${customerBillingText(c.billingAddress) ? customerAddressHtml(customerBillingText(c.billingAddress)) : 'Not added'}</div>
           <div class="text-xs text-[#A3C78C] mt-1">Total spent: $${(c.totalSpent||0).toFixed(2)} • ${(c.jobCount||0)} jobs</div>
           <div class="text-xs text-stone-400 mt-0.5">Total weight: ${((c.totalWeight||0)/2000).toFixed(2)} tons (${(c.totalWeight||0).toLocaleString()} lbs)</div>
           <button onclick="event.stopPropagation(); deleteCustomer('${c.id}')" class="mt-2 text-xs px-2 py-1 rounded border border-red-800 text-red-300 hover:bg-red-900/50">Delete</button>
@@ -1317,7 +1359,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
 
     function openCustomer(id) {
-      const c = state.customers.find(x => x.id === id);
+      const c = state.customers.find(x => String(x.id) === String(id));
       if (!c) return;
       document.getElementById('modal-name').textContent = c.name;
       document.getElementById('modal-body').innerHTML = `
@@ -1348,16 +1390,23 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           <input id="m-balance" type="number" step="0.01" value="${c.balance||0}" class="w-full px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
         </div>
         <div>
-          <label class="text-xs text-stone-400">Addresses & Placement Notes</label>
+          <label class="text-xs text-stone-400">Job Site Addresses & Placement Notes</label>
           <div id="addr-list" class="space-y-2 mt-1">
             ${(c.addresses||[]).map((a,i) => `
               <div class="bg-[#0F1410] p-2 rounded border border-[#3B5030]">
-                <input value="${a.street||''}" placeholder="Street address" class="w-full text-xs px-2 py-1 rounded bg-[#1A2018] border border-[#3B5030] mb-1" data-idx="${i}" data-field="street" />
+                <input value="${a.street||''}" placeholder="Job Site Address" aria-label="Job Site Address ${i+1}" class="w-full text-xs px-2 py-1 rounded bg-[#1A2018] border border-[#3B5030] mb-1" data-idx="${i}" data-field="street" />
                 <input value="${a.notes||''}" placeholder="Gate code, placement notes..." class="w-full text-xs px-2 py-1 rounded bg-[#1A2018] border border-[#3B5030]" data-idx="${i}" data-field="notes" />
               </div>
             `).join('')}
           </div>
-          <button onclick="addAddress('${c.id}')" class="mt-2 text-xs px-3 py-1 rounded border border-[#3B5030]">+ Add Address</button>
+          <button onclick="addAddress('${c.id}')" class="mt-2 text-xs px-3 py-1 rounded border border-[#3B5030]">+ Add Job Site Address</button>
+        </div>
+        <div>
+          <div class="flex justify-between items-center gap-2 mb-1">
+            <label for="m-billing" class="text-xs text-stone-400">Billing Address</label>
+            <button type="button" id="m-billing-same" onclick="useJobSiteAsBilling()" class="text-xs px-2 py-1 rounded border border-[#3B5030] text-[#A3C78C]">Same as job site</button>
+          </div>
+          <textarea id="m-billing" rows="2" autocomplete="billing street-address" placeholder="Street, city, state, ZIP" class="w-full px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-sm">${customerAddressHtml(customerBillingText(c.billingAddress))}</textarea>
         </div>
         <div>
           <label class="text-xs text-stone-400">Job History & Total Spend</label>
@@ -1380,7 +1429,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const name = prompt('Customer name:');
       if (!name) return;
       const id = Date.now().toString();
-      const newC = { id, name, phone: '', email: '', type: 'Homeowner', balance: 0, customPrice: null, addresses: [], jobs: [] };
+      const newC = { id, name, phone: '', email: '', type: 'Homeowner', balance: 0, customPrice: null, addresses: [], billingAddress: '', jobs: [] };
       state.customers.push(newC);
       save();
       saveCustomerToDb(newC);
@@ -1388,16 +1437,32 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       openCustomer(id);
     }
 
+    function useJobSiteAsBilling() {
+      const first = Array.from(document.querySelectorAll('#addr-list input[data-field="street"]')).find(inp => inp.value.trim());
+      if (!first) return alert('Add a job site address first, or type a billing address.');
+      document.getElementById('m-billing').value = first.value.trim();
+    }
+
     function addAddress(id) {
-      const c = state.customers.find(x => x.id === id);
+      const c = state.customers.find(x => String(x.id) === String(id));
       if (!c.addresses) c.addresses = [];
+      // Keep unsaved entries in the form when adding another job site address.
+      const ids = ['m-phone','m-email','m-contact','m-type','m-price','m-balance','m-billing'];
+      const draft = {};
+      ids.forEach(k => { const el = document.getElementById(k); if (el) draft[k] = el.value; });
+      const draftAddresses = Array.from(document.querySelectorAll('#addr-list input')).map(inp => ({ idx: inp.dataset.idx, field: inp.dataset.field, value: inp.value }));
       c.addresses.push({ street: '', notes: '' });
       save();
       openCustomer(id);
+      ids.forEach(k => { const el = document.getElementById(k); if (el && k in draft) el.value = draft[k]; });
+      draftAddresses.forEach(a => {
+        const inp = Array.from(document.querySelectorAll('#addr-list input')).find(el => el.dataset.idx === a.idx && el.dataset.field === a.field);
+        if (inp) inp.value = a.value;
+      });
     }
 
     function saveCustomer(id) {
-      const c = state.customers.find(x => x.id === id);
+      const c = state.customers.find(x => String(x.id) === String(id));
       if (!c) return;
       c.phone = document.getElementById('m-phone').value;
       c.email = document.getElementById('m-email').value;
@@ -1405,6 +1470,15 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       c.type = document.getElementById('m-type').value;
       c.customPrice = parseFloat(document.getElementById('m-price').value) || null;
       c.balance = parseFloat(document.getElementById('m-balance').value) || 0;
+      const billing = document.getElementById('m-billing');
+      if (billing) {
+        const value = billing.value.trim();
+        if (value !== customerBillingText(c.billingAddress)) {
+          backupLocalState('before billing address change');
+          c.billingAddress = value;
+          c.billingAddressPending = true;
+        }
+      }
       document.querySelectorAll('#addr-list input').forEach(inp => {
         const idx = +inp.dataset.idx;
         const field = inp.dataset.field;
@@ -1548,7 +1622,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     function selectClientForJob() {
       const id = document.getElementById('job-client').value;
       if (!id) return;
-      const c = state.customers.find(x => x.id === id);
+      const c = state.customers.find(x => String(x.id) === String(id));
       if (!c) return;
       document.getElementById('job-name').value = c.name || '';
       document.getElementById('job-phone').value = c.phone || '';
@@ -1562,7 +1636,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const cName = (c.name || '').trim().toLowerCase();
       const cPhone = (c.phone || '').replace(/\D/g, '');
       return (state.jobs || []).filter(j => {
-        if (j.clientId && j.clientId === c.id) return true;
+        if (j.clientId && String(j.clientId) === String(c.id)) return true;
         const jName = (j.name || '').trim().toLowerCase();
         if (jName && cName && (jName === cName || jName.includes(cName) || cName.includes(jName))) return true;
         const jPhone = (j.phone || '').replace(/\D/g, '');
@@ -2055,7 +2129,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     const originalOpenCustomer = openCustomer;
     window.openCustomer = openCustomer = function(id) {
       originalOpenCustomer(id);
-      const c = state.customers.find(x => x.id === id);
+      const c = state.customers.find(x => String(x.id) === String(id));
       modalCustomer = c ? c.id : null;
       if (!c) return;
       const section = document.createElement('div');
@@ -2431,7 +2505,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     async function addCustomer() {
       const name = prompt('New customer name:');
       if (!name || !name.trim()) return;
-      const c = {id:Date.now().toString(),name:name.trim(),phone:'',email:'',preferredContact:'Phone',type:'Homeowner',balance:0,customPrice:null,addresses:[],jobs:[]};
+      const c = {id:Date.now().toString(),name:name.trim(),phone:'',email:'',preferredContact:'Phone',type:'Homeowner',balance:0,customPrice:null,addresses:[],billingAddress:'',jobs:[]};
       try {
         const {error} = await sb.from('Customers').upsert(customerRow(c),{onConflict:'id'});
         if (error) throw error;
