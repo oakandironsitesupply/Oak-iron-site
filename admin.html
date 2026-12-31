@@ -53,6 +53,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
 
     <div class="p-4 max-w-6xl mx-auto">
       <div id="sales-summary" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-5"></div>
+      <div id="dashboard-weight" class="mb-5"></div>
       <!-- FLEET -->
       <div id="tab-fleet" class="space-y-4">
         <button onclick="clearAllData()" class="text-xs px-3 py-1 rounded border border-red-800 text-red-300">Clear All Data</button>
@@ -359,6 +360,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('tab-active'));
       event.target.classList.add('tab-active');
       if (t === 'reports') renderReports();
+      document.getElementById('dashboard-weight').classList.toggle('hidden', t === 'reports');
     }
 
     
@@ -468,10 +470,9 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         });
         updateClientSpend();
         refreshClientDropdown();
-        renderJobs();
+        renderJobWeightViews();
         renderFleet();
-        renderCompleted();
-        if (!document.getElementById('tab-reports').classList.contains('hidden')) renderReports();
+        refreshWeightTotals();
         loadReceiptImages(receiptJobs);
         backupLocalReceipts();
       }
@@ -484,7 +485,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         const job = state.jobs.find(j => String(j.id) === String(item.id));
         if (url && job && job.scaleReceiptPath === item.path && job.scaleReceipt !== url) { job.scaleReceipt = url; changed = true; }
       }
-      if (changed) { renderJobs(); renderCompleted(); }
+      if (changed) renderJobWeightViews();
     }
 
     // Photos uploaded before this fix live only in this browser. Copy them to Supabase once.
@@ -506,12 +507,11 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             if (url) job.scaleReceipt = url;
           } catch (e) { console.error('Scale receipt backup copy failed', e); }
         }
-        renderJobs();
-        renderCompleted();
+        renderJobWeightViews();
       } finally { receiptBackupRunning = false; }
     }
 
-    function renderAll() { updateClientSpend(); refreshClientDropdown(); renderFleet(); renderJobs(); renderCompleted(); renderCustomers(); renderQuotes(); renderMessages(); }
+    function renderAll() { refreshWeightTotals(); updateClientSpend(); refreshClientDropdown(); renderFleet(); renderJobs(); renderCompleted(); renderCustomers(); renderQuotes(); renderMessages(); }
 
     function renderFleet() {
       const el = document.getElementById('fleet-list');
@@ -579,8 +579,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const isContractor = (j.package || '').toLowerCase() === 'contractor';
       const f = feesStore[j.id] || {};
       document.getElementById('modal-name').textContent = 'Edit Job';
+      delete weightDrafts['detail-' + j.id];
       document.getElementById('modal-body').innerHTML = `
         <div class="space-y-2">
+          ${jobWeightPanel(j, 'detail')}
           <input id="ej-name" value="${j.name||''}" placeholder="Name" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <input id="ej-phone" value="${j.phone||''}" placeholder="Phone" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           <input id="ej-address" value="${j.address||''}" placeholder="Address" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
@@ -637,6 +639,24 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     async function saveJobEdit(id) {
       const j = state.jobs.find(x => String(x.id) === String(id));
       if (!j) return;
+      const detailPanel = document.querySelector('#modal-body [data-weight-job]');
+      if (detailPanel && detailPanel.dataset.weightJob === String(id)) {
+        const detailKey = detailPanel.dataset.weightPanel;
+        const draft = weightDrafts[detailKey];
+        if (draft) {
+          if (draft.value === '' && !(parseInt(j.weight) || 0)) {
+            delete weightDrafts[detailKey];
+          } else {
+            const lbs = readWeightPanel(detailPanel);
+            if (lbs === null) return;
+            if (lbs !== (parseInt(j.weight) || 0)) {
+              const saved = await storeJobWeight(id, lbs);
+              if (!saved) return;
+            }
+            delete weightDrafts[detailKey];
+          }
+        }
+      }
       j.name = document.getElementById('ej-name').value;
       j.phone = document.getElementById('ej-phone').value;
       j.address = document.getElementById('ej-address').value;
@@ -678,6 +698,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       renderCompleted();
       updateClientSpend();
       renderCustomers();
+      refreshWeightTotals();
       triggerCalendarSync('job-edited');
     }
 
@@ -706,10 +727,216 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       triggerCalendarSync('job-completed');
     }
 
+    // Shared weight and scale sheet controls for active jobs, completed jobs, and Edit Job.
+    const weightDrafts = {};
+
+    function normalizedJobStatus(j) {
+      return String(j.status || '').trim().toLowerCase();
+    }
+    function isCompletedJob(j) {
+      return ['complete', 'completed'].includes(normalizedJobStatus(j));
+    }
+
+    function receiptControls(j) {
+      return '<div class="text-xs font-semibold text-stone-400">Scale Sheet / Dump Receipt</div>' +
+        '<div class="flex items-center gap-2 flex-wrap min-w-0">' +
+        '<input type="file" accept="image/*" aria-label="Upload scale sheet photo" onchange="uploadScaleReceipt(\'' + j.id + '\', this)" class="w-full max-w-full min-w-0 sm:w-auto text-xs file:mr-2 file:px-3 file:py-2 file:rounded file:border-0 file:bg-[#4A633C] file:text-white file:text-xs" />' +
+        (j.scaleReceipt
+          ? '<img src="' + j.scaleReceipt + '" alt="Scale receipt" class="h-16 max-w-full w-auto rounded border border-[#3B5030] cursor-pointer" onclick="viewReceipt(\'' + j.id + '\')" />' +
+            '<button type="button" onclick="removeScaleReceipt(\'' + j.id + '\')" class="text-xs px-3 py-2 rounded border border-red-800 text-red-300">Remove</button>'
+          : (j.scaleReceiptPath ? '<span class="text-xs text-stone-500">Loading saved scale sheet...</span>' : '<span class="text-xs text-stone-500">No receipt uploaded</span>')) +
+        '</div>';
+    }
+
+    function jobWeightPanel(j, where) {
+      const key = where + '-' + j.id;
+      const saved = parseInt(j.weight) || 0;
+      const draft = weightDrafts[key];
+      const unit = draft ? draft.unit : 'lbs';
+      const value = draft ? draft.value : (saved ? String(saved) : '');
+      const safeValue = String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      return '<div class="pt-2 border-t border-[#3B5030] space-y-2 min-w-0" data-weight-panel="' + key + '" data-weight-job="' + j.id + '">' +
+        '<div class="text-sm font-semibold text-stone-200">Weight Dumped</div>' +
+        '<div class="text-xs text-stone-400" data-weight-status>' +
+          (saved ? 'Saved: ' + saved.toLocaleString() + ' lbs (' + (saved / 2000).toFixed(2) + ' tons)' : 'No weight recorded yet') +
+        '</div>' +
+        '<div class="flex gap-2 min-w-0">' +
+          '<input type="number" inputmode="decimal" min="0" step="any" aria-label="Weight dumped" data-weight-input ' +
+            'placeholder="' + (unit === 'tons' ? 'Enter tons' : 'Enter lbs') + '" value="' + safeValue + '" ' +
+            'oninput="rememberWeightDraft(this)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();saveJobWeight(this.closest(\'[data-weight-panel]\'));}" ' +
+            'class="flex-1 min-w-0 w-full px-3 py-2 rounded bg-[#232B21] border border-[#3B5030] text-stone-200 text-base sm:text-sm" />' +
+          '<select aria-label="Weight unit" data-weight-unit data-previous-unit="' + unit + '" onchange="changeWeightUnit(this)" ' +
+            'class="shrink-0 max-w-[55%] px-2 py-2 rounded bg-[#232B21] border border-[#3B5030] text-stone-200 text-base sm:text-sm">' +
+            '<option value="lbs" ' + (unit === 'lbs' ? 'selected' : '') + '>Pounds (lbs)</option>' +
+            '<option value="tons" ' + (unit === 'tons' ? 'selected' : '') + '>Tons (2,000 lbs)</option>' +
+          '</select>' +
+        '</div>' +
+        '<button type="button" data-weight-save onclick="saveJobWeight(this.closest(\'[data-weight-panel]\'))" ' +
+          'class="w-full sm:w-auto px-4 py-2 rounded bg-[#4A633C] text-white text-sm font-bold">' + (saved ? 'Update Weight' : 'Save Weight') + '</button>' +
+        '<div class="pt-2 space-y-2 min-w-0" data-receipt-controls="' + j.id + '">' + receiptControls(j) + '</div>' +
+      '</div>';
+    }
+
+    function rememberWeightDraft(el) {
+      const panel = el.closest('[data-weight-panel]');
+      if (!panel) return;
+      weightDrafts[panel.dataset.weightPanel] = {
+        value: panel.querySelector('[data-weight-input]').value,
+        unit: panel.querySelector('[data-weight-unit]').value
+      };
+    }
+
+    function changeWeightUnit(select) {
+      const panel = select.closest('[data-weight-panel]');
+      const input = panel.querySelector('[data-weight-input]');
+      const previous = select.dataset.previousUnit || 'lbs';
+      const current = select.value;
+      if (previous !== current && input.value !== '') {
+        const n = Number(input.value);
+        if (Number.isFinite(n)) input.value = String(Number((current === 'tons' ? n / 2000 : n * 2000).toFixed(4)));
+      }
+      select.dataset.previousUnit = current;
+      input.placeholder = current === 'tons' ? 'Enter tons' : 'Enter lbs';
+      rememberWeightDraft(select);
+    }
+
+    function readWeightPanel(panel) {
+      const input = panel.querySelector('[data-weight-input]');
+      const unit = panel.querySelector('[data-weight-unit]').value;
+      const raw = input.value.trim();
+      const n = Number(raw);
+      const lbs = Math.round(unit === 'tons' ? n * 2000 : n);
+      if (raw === '' || !Number.isFinite(n) || n < 0 || lbs > 2147483647) {
+        alert('Enter a valid weight in ' + (unit === 'tons' ? 'tons' : 'pounds (lbs)') + '.');
+        input.focus();
+        return null;
+      }
+      return lbs;
+    }
+
+    function refreshWeightTotals() {
+      const el = document.getElementById('dashboard-weight');
+      if (el) el.innerHTML = weightTotalsCard();
+      const reports = document.getElementById('tab-reports');
+      if (reports && !reports.classList.contains('hidden') && typeof renderReports === 'function') renderReports();
+    }
+
+    function refreshReceiptControls() {
+      document.querySelectorAll('#modal-body [data-receipt-controls]').forEach(el => {
+        const job = state.jobs.find(j => String(j.id) === String(el.dataset.receiptControls));
+        if (job) el.innerHTML = receiptControls(job);
+      });
+    }
+
+    function renderJobWeightViews() {
+      const active = document.activeElement;
+      const activePanel = active && active.closest ? active.closest('[data-weight-panel]') : null;
+      const focusKey = activePanel && !activePanel.closest('#modal-body') ? activePanel.dataset.weightPanel : null;
+      const focusAttr = focusKey ? (active.hasAttribute('data-weight-input') ? '[data-weight-input]' : active.hasAttribute('data-weight-unit') ? '[data-weight-unit]' : null) : null;
+      renderJobs();
+      renderCompleted();
+      refreshReceiptControls();
+      if (focusKey && focusAttr) {
+        const next = Array.from(document.querySelectorAll('[data-weight-panel]')).find(el => el.dataset.weightPanel === focusKey);
+        const target = next && next.querySelector(focusAttr);
+        if (target) target.focus({preventScroll:true});
+      }
+    }
+
+    function syncWeightPanel(panel, lbs) {
+      panel.querySelector('[data-weight-input]').value = lbs ? String(lbs) : '';
+      panel.querySelector('[data-weight-input]').placeholder = 'Enter lbs';
+      const sel = panel.querySelector('[data-weight-unit]');
+      sel.value = 'lbs'; sel.dataset.previousUnit = 'lbs';
+      panel.querySelector('[data-weight-save]').disabled = false;
+      panel.querySelector('[data-weight-save]').textContent = lbs ? 'Update Weight' : 'Save Weight';
+      panel.querySelector('[data-weight-status]').textContent = 'Saved: ' + lbs.toLocaleString() + ' lbs (' + (lbs / 2000).toFixed(2) + ' tons)';
+    }
+
+    async function storeJobWeight(jobId, lbs) {
+      const job = state.jobs.find(j => String(j.id) === String(jobId));
+      if (!job) return false;
+      const panels = () => Array.from(document.querySelectorAll('[data-weight-job]')).filter(panel => panel.dataset.weightJob === String(jobId));
+      panels().forEach(panel => {
+        panel.querySelector('[data-weight-save]').disabled = true;
+        panel.querySelector('[data-weight-status]').textContent = 'Saving...';
+      });
+      const ok = await saveWeightToDb(job.id, lbs);
+      if (!ok) {
+        panels().forEach(panel => {
+          panel.querySelector('[data-weight-save]').disabled = false;
+          panel.querySelector('[data-weight-status]').textContent = 'Not saved to the database. Try again.';
+        });
+        return false;
+      }
+      const current = state.jobs.find(j => String(j.id) === String(jobId)) || job;
+      if (!feesStore[jobId]) feesStore[jobId] = {};
+      const f = feesStore[jobId];
+      current.weight = lbs;
+      recalcJobFees(current);
+      f.weight = lbs;
+      f.overage = current.overage;
+      f.feesTotal = current.feesTotal;
+      try { localStorage.setItem('oi_fees', JSON.stringify(feesStore)); } catch (e) { console.error(e); }
+      try { save(); } catch (e) { console.error(e); }
+      Object.keys(weightDrafts).forEach(key => {
+        if (key.slice(key.indexOf('-') + 1) === String(jobId)) delete weightDrafts[key];
+      });
+      panels().filter(panel => panel.closest('#modal-body')).forEach(panel => syncWeightPanel(panel, lbs));
+      updateClientSpend();
+      renderJobWeightViews();
+      renderCustomers();
+      refreshWeightTotals();
+      return true;
+    }
+
+    async function saveJobWeight(panel) {
+      if (!panel) return false;
+      const lbs = readWeightPanel(panel);
+      if (lbs === null) return false;
+      return storeJobWeight(panel.dataset.weightJob, lbs);
+    }
+
+    function weightDate(j) {
+      const raw = String(j.pickupDate || j.date || '').trim();
+      let m = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (m) return m[1] + '-' + m[2] + '-' + m[3];
+      m = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      if (m) return m[3] + '-' + m[1].padStart(2, '0') + '-' + m[2].padStart(2, '0');
+      return '';
+    }
+
+    function weightTotalsCard(extraClass) {
+      const jobs = (state.jobs || []).filter(j => !['cancelled', 'canceled'].includes(normalizedJobStatus(j)));
+      const now = new Date();
+      const year = String(now.getFullYear());
+      const month = year + '-' + String(now.getMonth() + 1).padStart(2, '0');
+      const total = list => list.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
+      const yearJobs = jobs.filter(j => weightDate(j).slice(0, 4) === year);
+      const yearLbs = total(yearJobs);
+      const allLbs = total(jobs);
+      const monthLbs = total(jobs.filter(j => weightDate(j).slice(0, 7) === month));
+      const weighed = yearJobs.filter(j => (parseInt(j.weight) || 0) > 0).length;
+      const missing = jobs.filter(j => isCompletedJob(j) && !(parseInt(j.weight) || 0)).length;
+      return '<div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-center ' + (extraClass || '') + '" data-weight-totals>' +
+        '<div class="text-4xl font-black text-[#A3C78C]" data-year-tons>' + (yearLbs / 2000).toFixed(2) + '</div>' +
+        '<div class="text-sm font-bold text-stone-200">Tons Dumped This Year</div>' +
+        '<div class="text-xs text-stone-500 mt-1">' + year + ' • ' + yearLbs.toLocaleString() + ' lbs • ' + weighed + ' job' + (weighed === 1 ? '' : 's') + ' weighed</div>' +
+        '<div class="mt-3 pt-3 border-t border-[#3B5030]">' +
+          '<div class="text-2xl font-black text-[#A3C78C]" data-all-tons>' + (allLbs / 2000).toFixed(2) + '</div>' +
+          '<div class="text-sm text-stone-300">All-Time Tons Dumped</div>' +
+          '<div class="text-xs text-stone-500 mt-1">' + allLbs.toLocaleString() + ' lbs</div>' +
+        '</div>' +
+        '<div class="mt-2 text-xs text-stone-500" data-month-tons>This month: ' + (monthLbs / 2000).toFixed(2) + ' tons (' + monthLbs.toLocaleString() + ' lbs)</div>' +
+        '<div class="text-xs text-stone-500">Excludes cancelled jobs</div>' +
+        (missing ? '<div class="text-xs text-yellow-300 mt-2">' + missing + ' completed job' + (missing === 1 ? '' : 's') + ' without a weight. Add it under Completed.</div>' : '') +
+      '</div>';
+    }
+
     function renderCompleted() {
       const el = document.getElementById('completed-list');
       if (!el) return;
-      const done = state.jobs.filter(j => (j.status || '').toLowerCase() === 'complete' || (j.status || '').toLowerCase() === 'completed');
+      const done = state.jobs.filter(j => isCompletedJob(j));
       el.innerHTML = done.map(j => `
         <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-sm space-y-2">
           <div class="flex justify-between items-start gap-4">
@@ -721,17 +948,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             </div>
             <button onclick="editJob('${j.id}')" class="text-xs px-3 py-1 rounded border border-[#3B5030] text-stone-300 hover:bg-[#2E382B] shrink-0">Edit</button>
           </div>
-          <div class="pt-2 border-t border-[#3B5030] space-y-2">
-            <div class="text-xs font-semibold text-stone-400">Scale Sheet / Dump Receipt</div>
-            <div class="flex items-center gap-2 flex-wrap">
-              <input type="file" accept="image/*" onchange="uploadScaleReceipt('${j.id}', this)" class="text-xs file:mr-2 file:px-2 file:py-1 file:rounded file:border-0 file:bg-[#4A633C] file:text-white file:text-xs" />
-              ${j.scaleReceipt ? `
-                <img src="${j.scaleReceipt}" alt="Scale receipt" class="h-16 w-auto rounded border border-[#3B5030] cursor-pointer" onclick="viewReceipt('${j.id}')" />
-                <button onclick="removeScaleReceipt('${j.id}')" class="text-xs px-2 py-1 rounded border border-red-800 text-red-300">Remove</button>
-              ` : '<span class="text-xs text-stone-500">No receipt uploaded</span>'}
-            </div>
-
-          </div>
+          ${jobWeightPanel(j, 'completed')}
           ${j.package === 'Contractor' ? `
             <div class="pt-2 border-t border-[#3B5030] text-xs space-y-1">
               <div class="font-semibold text-[#A3C78C]">Contractor Pricing</div>
@@ -759,7 +976,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
 
     function renderJobs() {
       const el = document.getElementById('jobs-list');
-      const active = state.jobs.filter(j => (j.status || '').toLowerCase() !== 'complete' && (j.status || '').toLowerCase() !== 'completed');
+      const active = state.jobs.filter(j => !isCompletedJob(j));
       el.innerHTML = active.map(j => `
         <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-3">
           <div class="flex justify-between items-start gap-4">
@@ -792,10 +1009,6 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             </select>
             <div class="mt-2 space-y-1 text-xs">
               <div class="flex items-center gap-2">
-                <input type="number" placeholder="Weight (lbs)" value="${j.weight||''}" onchange="updateFees('${j.id}', 'weight', this.value)" class="w-24 px-2 py-1 rounded bg-[#232B21] border border-[#3B5030]" />
-                <span class="text-stone-400">lbs</span>
-              </div>
-              <div class="flex items-center gap-2">
                 <select onchange="updateFees('${j.id}', 'days', this.value)" class="px-2 py-1 rounded bg-[#232B21] border border-[#3B5030]">
                   <option value="0" ${!j.extraDays?'selected':''}>Extra Days</option>
                   ${[1,2,3,4,5,6,7].map(d => `<option value="${d}" ${j.extraDays==d?'selected':''}>${d} day${d>1?'s':''}</option>`).join('')}
@@ -809,17 +1022,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               </div>
             </div>
           </div>
-          <div class="pt-2 border-t border-[#3B5030] space-y-2">
-            <div class="text-xs font-semibold text-stone-400">Scale Sheet / Dump Receipt</div>
-            <div class="flex items-center gap-2 flex-wrap">
-              <input type="file" accept="image/*" onchange="uploadScaleReceipt('${j.id}', this)" class="text-xs file:mr-2 file:px-2 file:py-1 file:rounded file:border-0 file:bg-[#4A633C] file:text-white file:text-xs" />
-              ${j.scaleReceipt ? `
-                <img src="${j.scaleReceipt}" alt="Scale receipt" class="h-16 w-auto rounded border border-[#3B5030] cursor-pointer" onclick="viewReceipt('${j.id}')" />
-                <button onclick="removeScaleReceipt('${j.id}')" class="text-xs px-2 py-1 rounded border border-red-800 text-red-300">Remove</button>
-              ` : '<span class="text-xs text-stone-500">No receipt uploaded</span>'}
-            </div>
-
-          </div>
+          ${jobWeightPanel(j, 'active')}
           <div class="flex justify-end pt-2 border-t border-[#3B5030]">
             <div class="text-right text-xs space-y-1">
               <div class="text-stone-400">Package: $${((j.total||0) / 1.0675).toFixed(2)}</div>
@@ -859,8 +1062,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const job = state.jobs.find(j => String(j.id) === String(jobId));
       const oldPath = job ? job.scaleReceiptPath : null;
       if (job) job.scaleReceipt = dataUrl;
-      renderJobs();
-      renderCompleted();
+      renderJobWeightViews();
       try {
         const path = await uploadReceiptBlob(jobId, dataUrlToBlob(dataUrl));
         if (job) {
@@ -869,8 +1071,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           if (url) job.scaleReceipt = url;
         }
         if (oldPath && oldPath !== path) sb.storage.from(SCALE_BUCKET).remove([oldPath]).then(() => {}, () => {});
-        renderJobs();
-        renderCompleted();
+        renderJobWeightViews();
       } catch (e) {
         console.error('Scale receipt upload failed', e);
         alert('The photo could not be saved to the database, so it is only on this device for now. Check your connection and upload it again.');
@@ -886,8 +1087,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const job = state.jobs.find(j => String(j.id) === String(jobId));
       const path = job ? job.scaleReceiptPath : null;
       if (job) { job.scaleReceipt = null; job.scaleReceiptPath = null; }
-      renderJobs();
-      renderCompleted();
+      renderJobWeightViews();
       if (path) {
         try {
           const { error } = await sb.from('Bookings').update({ ScaleReceiptPath: null }).eq('id', jobId);
@@ -1287,6 +1487,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const job = state.jobs.find(j => String(j.id) === String(jobId));
       if (!job) return;
       if (!feesStore[jobId]) feesStore[jobId] = {};
+      if (field !== 'weight') feesStore[jobId].weight = parseInt(job.weight) || 0;
       if (field === 'weight') feesStore[jobId].weight = parseInt(value) || 0;
       if (field === 'days') feesStore[jobId].extraDays = parseInt(value) || 0;
       if (field === 'boards') feesStore[jobId].boards = parseInt(value) || 0;
@@ -1302,7 +1503,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       saveFees();
       if (field === 'weight') saveWeightToDb(jobId, f.weight || 0);
       updateClientSpend();
-      renderJobs();
+      renderJobWeightViews();
+      refreshWeightTotals();
       renderCustomers();
     }
 
@@ -1332,7 +1534,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         saveFees();
         saveWeightToDb(job.id, job.weight || 0);
         save(); 
-        renderJobs(); 
+        renderJobWeightViews();
+        refreshWeightTotals(); 
       }
       alert(`Weight Overage: $${overageFee}\nExtra Days: $${daysFee}\nDriveway Boards: $${boardsFee}\n\nTotal Fees: $${total}`);
     }
@@ -1440,7 +1643,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const monthWeightLbs = monthJobs.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
       const monthWeightTons = (monthWeightLbs / 2000).toFixed(2);
       const weighedCount = weighedJobs.filter(j => (parseInt(j.weight) || 0) > 0).length;
-      document.getElementById('reports-content').innerHTML = `
+      document.getElementById('reports-content').innerHTML = weightTotalsCard('sm:col-span-3') + `
         <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-center">
           <div class="text-2xl font-black text-[#A3C78C]">${totalJobs}</div>
           <div class="text-xs text-stone-400">Total Jobs</div>
@@ -1464,17 +1667,6 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-center">
           <div class="text-2xl font-black text-[#A3C78C]">${state.bins.filter(b=>b.status==='yard').length}/${state.bins.length}</div>
           <div class="text-xs text-stone-400">Bins Available</div>
-        </div>
-        <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-center">
-          <div class="text-2xl font-black text-[#A3C78C]">${totalWeightTons}</div>
-          <div class="text-xs text-stone-400">Total Weight Dumped (tons)</div>
-          <div class="text-xs text-stone-500 mt-1">${totalWeightLbs.toLocaleString()} lbs • ${weighedCount} job${weighedCount === 1 ? '' : 's'} weighed</div>
-          <div class="text-xs text-stone-500">Excludes cancelled jobs</div>
-        </div>
-        <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-center">
-          <div class="text-2xl font-black text-[#A3C78C]">${monthWeightTons}</div>
-          <div class="text-xs text-stone-400">Weight Dumped This Month (tons)</div>
-          <div class="text-xs text-stone-500 mt-1">${monthWeightLbs.toLocaleString()} lbs</div>
         </div>
       `;
     }
@@ -1535,6 +1727,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     function renderSummary() {
       if (!started) return;
       $('sales-summary').innerHTML = summaryCards();
+      document.getElementById('dashboard-weight').innerHTML = weightTotalsCard();
     }
     function statusMessage(msg) {
       $('fw-status').textContent = msg || '';
