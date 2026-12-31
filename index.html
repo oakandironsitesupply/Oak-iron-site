@@ -46,6 +46,9 @@
       .no-print { display: none !important; }
     }
     .tab-active { background: #4A633C; color: white; border-color: #628050; }
+    #firewood .firewood-input { display: block; width: 100%; min-width: 0; margin-top: .25rem; padding: .65rem .75rem; border-radius: .75rem; background: #232B21; border: 1px solid #3B5030; color: #fff; font-size: 16px; font-weight: 400; }
+    #firewood .firewood-input:focus { outline: 2px solid #A3C78C; outline-offset: 1px; }
+    #firewood input[type="date"] { color-scheme: dark; }
   </style>
 </head>
 <body class="bg-[#F7F7F4] text-[#1E241C] font-sans antialiased">
@@ -81,6 +84,7 @@
         <a href="#packages" class="hover:text-[#D96D3B]">Packages</a>
         <a href="#specs" class="hover:text-[#D96D3B]">Specs & Policies</a>
         <a href="#materials" class="hover:text-[#D96D3B]">Materials</a>
+        <a href="#firewood" class="hover:text-[#D96D3B]">Firewood</a>
         <a href="#faq" class="hover:text-[#D96D3B]">FAQ</a>
         <a href="#booking-section" class="hover:text-[#D96D3B]">Book Online</a>
       </nav>
@@ -112,6 +116,7 @@
           <div class="flex flex-col sm:flex-row flex-wrap gap-3 sm:gap-4">
             <a href="#booking-section" class="px-6 py-3 rounded-xl bg-[#4A633C] text-white font-black">Self-Book Your Dumpster</a>
             <a href="tel:3303335414" class="px-6 py-3 rounded-xl bg-[#232B21] text-white font-bold border border-[#3B5030]">Call / Text (330) 333-5414</a>
+            <a href="#firewood" class="px-6 py-3 rounded-xl bg-[#232B21] text-white font-bold border border-[#3B5030] lg:hidden">Get on the Firewood List</a>
           </div>
         </div>
         <div class="lg:col-span-5">
@@ -234,6 +239,96 @@
       </div>
     </section>
 
+    <!-- FIREWOOD -->
+    <section id="firewood" class="py-16 bg-white scroll-mt-24">
+      <div class="max-w-7xl mx-auto px-4">
+        <div class="text-center max-w-3xl mx-auto mb-10">
+          <span class="inline-block px-3 py-1 rounded bg-[#C85A28] text-white text-xs font-black uppercase mb-3">Firewood Delivery</span>
+          <h2 class="text-3xl font-black mb-3">Kiln-Dried Firewood Delivery from Lordstown, OH</h2>
+          <p class="text-stone-600">Our firewood is made from all hardwood cutoffs from a local mill. It's already kiln dried. Sign up for anything from a single tote up to a full 15-yard dumpster load, delivered to you. Firewood bundles are also available on request. We're based in Lordstown and serve Trumbull and Mahoning counties.</p>
+        </div>
+
+        <div class="grid lg:grid-cols-2 gap-8 items-center">
+          <div class="grid grid-cols-2 gap-3 sm:gap-4">
+            <figure>
+              <img src="firewood-half-load-dumpster.jpg" alt="About a half load of kiln-dried hardwood cutoffs in a 15-yard dumpster" width="1200" height="1600" loading="lazy" class="w-full h-auto rounded-2xl border border-[#E2E5DC]" />
+            </figure>
+            <figure>
+              <img src="firewood-totes-warehouse.jpg" alt="Metal cage totes of kiln-dried hardwood cutoffs stored in a warehouse" width="1200" height="1600" loading="lazy" class="w-full h-auto rounded-2xl border border-[#E2E5DC]" />
+            </figure>
+          </div>
+          <div class="space-y-4">
+            <div class="bg-[#1A2018] text-white p-6 rounded-2xl border border-[#3B5030] shadow">
+              <h3 class="text-xl font-black">Firewood Totes</h3>
+              <p class="text-sm text-stone-300 mt-2">Kiln-dried hardwood cutoffs in metal cage totes, like the ones pictured. Choose one tote or more, for a one-time purchase or on a recurring basis.</p>
+              <button type="button" data-firewood-choice="Tote" class="mt-4 px-5 py-2 rounded-xl bg-[#232B21] hover:bg-[#2E382B] text-white font-bold border border-[#3B5030]">Choose Totes</button>
+            </div>
+            <div class="bg-[#1A2018] text-white p-6 rounded-2xl border border-[#3B5030] shadow">
+              <h3 class="text-xl font-black">Full 15-Yard Dumpster Load</h3>
+              <p class="text-sm text-stone-300 mt-2">Stock up with a full 15-yard dumpster of kiln-dried hardwood cutoffs.</p>
+              <button type="button" data-firewood-choice="15-yard dumpster load" class="mt-4 px-5 py-2 rounded-xl bg-[#232B21] hover:bg-[#2E382B] text-white font-bold border border-[#3B5030]">Choose a Full Load</button>
+            </div>
+            <div class="bg-[#F7F7F4] p-6 rounded-2xl border border-[#E2E5DC]">
+              <h3 class="text-xl font-black">Firewood Delivery</h3>
+              <p class="text-sm text-stone-600 mt-2">Need a smaller amount? Firewood bundles are available on request.</p>
+              <button type="button" data-firewood-choice="Bundle" class="underline text-sm font-semibold text-[#3B5030] mt-1">Ask about bundles</button>
+              <p class="mt-2 font-bold">Call or text for pricing: <a href="tel:3303335414" class="text-[#B04D20] underline whitespace-nowrap">(330) 333-5414</a></p>
+              <div class="flex flex-wrap gap-4 mt-2 text-sm">
+                <a href="tel:3303335414" class="underline text-[#3B5030] font-semibold">Call</a>
+                <a href="sms:3303335414" class="underline text-[#3B5030] font-semibold">Text</a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="firewood-order" class="max-w-4xl mx-auto mt-10 bg-[#1A2018] text-white p-5 sm:p-8 rounded-2xl border border-[#3B5030] scroll-mt-24">
+          <h3 class="text-2xl font-black mb-2">Get on the firewood list</h3>
+          <p class="text-sm text-stone-300 mb-6">Our firewood supply depends on the mill. Sign up and we'll text/call you when wood is available. No payment is needed online.</p>
+          <div id="firewood-success" class="hidden text-center py-8" role="status" tabindex="-1">
+            <h4 class="text-2xl font-black text-[#A3C78C]">You're on the firewood list!</h4>
+            <p class="mt-3">Thank you. Keith will text or call you when wood is available to confirm pricing and delivery.</p>
+            <p class="mt-3 text-sm text-stone-300">Questions? Call or text <a href="tel:3303335414" class="underline">(330) 333-5414</a>.</p>
+            <button type="button" id="firewood-another" class="mt-5 px-5 py-2 rounded-xl bg-[#232B21] hover:bg-[#2E382B] border border-[#3B5030] text-sm font-bold">Sign Up Another Person</button>
+          </div>
+          <form id="firewood-form" class="space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label class="block text-sm font-semibold">Name<input id="firewood-name" name="name" type="text" required maxlength="120" autocomplete="name" class="firewood-input" /></label>
+              <label class="block text-sm font-semibold">Phone<input id="firewood-phone" name="phone" type="tel" required minlength="7" maxlength="30" autocomplete="tel" placeholder="(330) 555-0123" class="firewood-input" /></label>
+            </div>
+            <label class="block text-sm font-semibold">Email <span class="font-normal text-stone-300">(optional)</span><input id="firewood-email" name="email" type="email" maxlength="254" autocomplete="email" class="firewood-input" /></label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label class="block text-sm font-semibold">What would you like?<select id="firewood-unit" name="unit" required class="firewood-input">
+                <option value="Tote">Totes</option>
+                <option value="15-yard dumpster load">Full 15-yard dumpster load</option>
+                <option value="Bundle">Bundles (on request)</option>
+              </select></label>
+              <label id="firewood-quantity-wrap" class="block text-sm font-semibold"><span id="firewood-quantity-label">Number of totes</span><input id="firewood-quantity" name="quantity" type="number" required min="1" max="1000" step="1" value="1" inputmode="numeric" class="firewood-input" /></label>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label class="block text-sm font-semibold">One-time or recurring<select id="firewood-interest" name="interest_type" required class="firewood-input">
+                <option value="">Choose one</option>
+                <option value="One-time">One-time</option>
+                <option value="Recurring">Recurring</option>
+              </select></label>
+              <label id="firewood-frequency-wrap" class="block text-sm font-semibold" style="display:none">How often?<select id="firewood-frequency" name="frequency" class="firewood-input" disabled>
+                <option value="">Choose a frequency</option>
+                <option value="Every week">Every week</option>
+                <option value="Every 2 weeks">Every 2 weeks</option>
+                <option value="Monthly">Monthly</option>
+                <option value="Whenever available">Whenever available</option>
+              </select></label>
+            </div>
+            <label id="firewood-bundle-wrap" class="block text-sm font-semibold" style="display:none">Bundle details <span class="font-normal text-stone-300">(optional)</span><textarea id="firewood-bundle-notes" name="bundle_notes" rows="2" maxlength="1000" placeholder="Tell us what you need for bundles" class="firewood-input" disabled></textarea></label>
+            <label id="firewood-address-wrap" class="block text-sm font-semibold">Delivery address<input id="firewood-address" name="delivery_address" type="text" required maxlength="500" autocomplete="street-address" placeholder="Street address, city, and ZIP" class="firewood-input" /></label>
+            <label class="block text-sm font-semibold">Notes <span class="font-normal text-stone-300">(optional)</span><textarea id="firewood-notes" name="notes" rows="3" maxlength="2000" class="firewood-input"></textarea></label>
+            <div style="display:none" aria-hidden="true"><label>Leave this field empty<input id="firewood-website" name="website" type="text" tabindex="-1" autocomplete="off" /></label></div>
+            <p id="firewood-error" class="hidden p-3 rounded-xl bg-red-900/50 border border-red-700 text-sm text-red-100" role="alert"></p>
+            <button id="firewood-submit" type="submit" class="w-full px-6 py-4 rounded-xl bg-[#C85A28] hover:bg-[#B04D20] text-white font-black disabled:opacity-50">Join Firewood List</button>
+          </form>
+        </div>
+      </div>
+    </section>
+
     <!-- POLICIES + FAQ -->
     <section id="faq" class="py-16 bg-white">
       <div class="max-w-7xl mx-auto px-4 grid lg:grid-cols-2 gap-10">
@@ -326,7 +421,7 @@
 
     <footer class="bg-[#18241C] text-stone-300 py-10 text-center text-sm">
       <p>© 2026 Oak & Iron Site & Supply LLC • (330) 333-5414 • OakAndIronSiteSupply@gmail.com</p>
-      <p class="mt-2"><a href="https://www.facebook.com/share/1Gm7WabMY4/?mibextid=wwXIfr" target="_blank" class="text-stone-300 hover:text-white underline">Facebook</a></p>
+      <p class="mt-2"><a href="https://www.facebook.com/share/1Gm7WabMY4/?mibextid=wwXIfr" target="_blank" class="text-stone-300 hover:text-white underline">Facebook</a> • <a href="#firewood" class="text-stone-300 hover:text-white underline">Firewood</a></p>
       <p class="mt-2"><span class="inline-block px-3 py-1 rounded bg-[#C85A28] text-white text-xs font-black uppercase">First Responder Owned & Operated</span></p>
       <p class="mt-2">Lordstown, OH • Servicing the Mahoning Valley</p>
     </footer>
@@ -575,6 +670,154 @@
       checkDateAvailability();
 
     });
+  </script>
+  <script>
+    (() => {
+      const $ = id => document.getElementById(id);
+      const form = $('firewood-form');
+      let sending = false;
+      function syncFields() {
+        const unit = $('firewood-unit').value;
+        const counted = unit === 'Tote' || unit === 'Bundle';
+        $('firewood-quantity-wrap').style.display = counted ? '' : 'none';
+        $('firewood-quantity-label').textContent = unit === 'Bundle' ? 'Number of bundles' : 'Number of totes';
+        $('firewood-quantity').disabled = !counted;
+        $('firewood-quantity').required = counted;
+        $('firewood-bundle-wrap').style.display = unit === 'Bundle' ? '' : 'none';
+        $('firewood-bundle-notes').disabled = unit !== 'Bundle';
+        const recurring = $('firewood-interest').value === 'Recurring';
+        $('firewood-frequency-wrap').style.display = recurring ? '' : 'none';
+        $('firewood-frequency').disabled = !recurring;
+        $('firewood-frequency').required = recurring;
+      }
+      function showError(message) {
+        $('firewood-error').textContent = message;
+        $('firewood-error').classList.toggle('hidden', !message);
+      }
+      function success() {
+        form.reset();
+        syncFields();
+        showError('');
+        form.classList.add('hidden');
+        $('firewood-success').classList.remove('hidden');
+        $('firewood-success').focus();
+      }
+      $('firewood-unit').addEventListener('change', syncFields);
+      $('firewood-interest').addEventListener('change', syncFields);
+      $('firewood-another').addEventListener('click', () => {
+        $('firewood-success').classList.add('hidden');
+        form.classList.remove('hidden');
+        $('firewood-name').focus();
+      });
+      document.querySelectorAll('[data-firewood-choice]').forEach(button => {
+        button.addEventListener('click', () => {
+          if (sending) return;
+          $('firewood-unit').value = button.dataset.firewoodChoice;
+          $('firewood-success').classList.add('hidden');
+          form.classList.remove('hidden');
+          syncFields();
+          $('firewood-order').scrollIntoView({behavior:'smooth'});
+        });
+      });
+
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (sending) return;
+        showError('');
+        if ($('firewood-website').value) {
+          success();
+          return;
+        }
+        syncFields();
+        if (!form.reportValidity()) return;
+
+        const name = $('firewood-name').value.trim();
+        const phone = $('firewood-phone').value.trim();
+        const email = $('firewood-email').value.trim();
+        const unit = $('firewood-unit').value;
+        const quantity = unit === 'Tote' || unit === 'Bundle' ? Number($('firewood-quantity').value) : 1;
+        const bundleNotes = unit === 'Bundle' ? $('firewood-bundle-notes').value.trim() : '';
+        const address = $('firewood-address').value.trim();
+        const interest = $('firewood-interest').value;
+        const frequency = interest === 'Recurring' ? $('firewood-frequency').value : null;
+        const notes = $('firewood-notes').value.trim();
+        const digits = phone.replace(/\D/g, '');
+
+        if (!name) return showError('Please enter your name.');
+        if (!/^[0-9+(). -]+$/.test(phone) || phone.length < 7 || digits.length < 7 || digits.length > 15)
+          return showError('Please enter a valid phone number.');
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+          return showError('Please enter a valid email address, or leave it blank.');
+        if (!['Tote','Bundle','15-yard dumpster load'].includes(unit) || !Number.isInteger(quantity) || quantity < 1 || quantity > 1000)
+          return showError('Please enter a whole number of totes or bundles, or choose a full 15-yard dumpster load.');
+        if (!['One-time','Recurring'].includes(interest))
+          return showError('Please choose one-time or recurring.');
+        if (interest === 'Recurring' && !['Every week','Every 2 weeks','Monthly','Whenever available'].includes(frequency))
+          return showError('Please choose how often you would like firewood.');
+        if (!address)
+          return showError('Please enter your delivery address.');
+
+        const request = {
+          customer_name: name,
+          phone,
+          email: email || null,
+          unit,
+          quantity,
+          interest_type: interest,
+          frequency,
+          delivery_address: address,
+          bundle_notes: bundleNotes || null,
+          notes: notes || null
+        };
+
+        sending = true;
+        const button = $('firewood-submit');
+        button.disabled = true;
+        button.textContent = 'Sending...';
+        try {
+          // Insert only. Website visitors cannot read saved requests.
+          const { error } = await sb.from('oak_firewood_requests').insert(request);
+          if (error) throw error;
+        } catch (error) {
+          console.error('Firewood request failed', error && error.message ? error.message : error);
+          showError('Your request could not be sent. Please try again, or call or text (330) 333-5414.');
+          sending = false;
+          button.disabled = false;
+          button.textContent = 'Join Firewood List';
+          return;
+        }
+
+        success();
+        button.disabled = false;
+        button.textContent = 'Join Firewood List';
+        sending = false;
+
+        // Notify Keith through the same email service used by dumpster bookings.
+        try {
+          const amount = unit === 'Tote' ? quantity + (quantity === 1 ? ' tote' : ' totes') : unit === 'Bundle' ? quantity + (quantity === 1 ? ' bundle' : ' bundles') + ' (on request)' : 'Full 15-yard dumpster load';
+          const notification = {
+            access_key: '69ed5d42-0cda-4ed6-a62f-112b3f38a1d8',
+            subject: 'New Firewood List Sign-up',
+            message: 'New Firewood List Sign-up\nName: ' + name + '\nPhone: ' + phone +
+              '\nEmail: ' + (email || 'None') + '\nFirewood: ' + amount +
+              '\nDelivery address: ' + address +
+              (bundleNotes ? '\nBundle details: ' + bundleNotes : '') +
+              '\nInterest: ' + interest + (frequency ? ' (' + frequency + ')' : '') +
+              '\nNotes: ' + (notes || 'None'),
+            from_name: name
+          };
+          if (email) notification.email = email;
+          await fetch('https://api.web3forms.com/submit', {
+            method:'POST',
+            headers:{'Content-Type':'application/json','Accept':'application/json'},
+            body:JSON.stringify(notification)
+          });
+        } catch (error) {
+          console.log('Email notification failed');
+        }
+      });
+      syncFields();
+    })();
   </script>
 </body>
 </html>

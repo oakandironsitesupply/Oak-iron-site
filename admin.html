@@ -19,9 +19,11 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
   <div id="login-screen" class="min-h-screen flex items-center justify-center">
     <div class="bg-[#1A2018] p-8 rounded-2xl border border-[#3B5030] w-full max-w-sm text-center">
       <h1 class="text-xl font-black text-white mb-2">Oak & Iron Admin</h1>
-      <p class="text-xs text-stone-400 mb-4">Enter password to continue</p>
+      <p class="text-xs text-stone-400 mb-4">Enter your Supabase admin email and password to use all sections, including Firewood.</p>
+      <input id="fw-main-email" type="email" placeholder="Admin email" autocomplete="username" class="w-full px-4 py-3 mb-3 rounded-xl bg-[#0F1410] border border-[#3B5030] text-white" />
       <input id="pw" type="password" placeholder="Password" class="w-full px-4 py-3 rounded-xl bg-[#0F1410] border border-[#3B5030] text-white mb-3" onkeydown="if(event.key==='Enter')checkPw()" />
       <button onclick="checkPw()" class="w-full py-3 rounded-xl bg-[#4A633C] text-white font-bold">Enter</button>
+      <p class="text-xs text-stone-500 mt-3">You can still use your previous password by leaving the email blank.</p>
       <p id="pw-error" class="text-xs text-red-400 mt-2 hidden">Incorrect password</p>
     </div>
   </div>
@@ -32,13 +34,14 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 class="font-black text-xl text-white">Oak & Iron Dispatch</h1>
-          <p class="text-xs text-stone-400">Fleet • Jobs • Customers • Quotes • Messages</p>
+          <p class="text-xs text-stone-400">Fleet • Jobs • Customers • Firewood • Quotes • Messages</p>
         </div>
         <div class="flex gap-2 flex-wrap">
           <button onclick="switchTab('fleet')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Fleet</button>
           <button onclick="switchTab('jobs')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Jobs</button>
           <button onclick="switchTab('completed')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Completed</button>
           <button onclick="switchTab('customers')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Customers</button>
+          <button onclick="switchTab('firewood')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Firewood</button>
           <button onclick="switchTab('quotes')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Quotes</button>
           <button onclick="switchTab('messages')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Messages</button>
           <button onclick="switchTab('reports')" class="tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]">Reports</button>
@@ -48,6 +51,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     </div>
 
     <div class="p-4 max-w-6xl mx-auto">
+      <div id="sales-summary" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-5"></div>
       <!-- FLEET -->
       <div id="tab-fleet" class="space-y-4">
         <button onclick="clearAllData()" class="text-xs px-3 py-1 rounded border border-red-800 text-red-300">Clear All Data</button>
@@ -126,6 +130,57 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         <div id="customers-list" class="space-y-3"></div>
       </div>
 
+      <!-- FIREWOOD -->
+      <div id="tab-firewood" class="hidden space-y-4">
+        <div class="flex justify-between items-center gap-2 flex-wrap">
+          <h2 class="font-black text-lg">Firewood Sales</h2>
+          <div class="flex gap-2 flex-wrap">
+            <button id="fw-new" disabled class="px-3 py-1 rounded bg-[#4A633C] text-white text-sm font-bold disabled:opacity-50">+ New Sale</button>
+            <button id="fw-export" class="px-3 py-1 rounded border border-[#3B5030] text-sm">Export CSV</button>
+            <button id="fw-signout" class="px-3 py-1 rounded border border-[#3B5030] text-sm">Log out</button>
+          </div>
+        </div>
+        <form id="fw-auth" class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-3 max-w-md">
+          <p class="text-sm">Sign in with your Supabase admin account to view and record firewood sales.</p>
+          <input id="fw-email" type="email" required placeholder="Email" autocomplete="username" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+          <input id="fw-password" type="password" required placeholder="Password" autocomplete="current-password" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+          <button id="fw-auth-submit" type="submit" class="px-3 py-2 rounded bg-[#4A633C] text-white text-sm font-bold">Sign in</button>
+          <p id="fw-auth-error" class="text-xs text-red-400" role="alert"></p>
+        </form>
+        <div id="fw-content" class="hidden space-y-4">
+          <div id="fw-status" class="hidden bg-yellow-900/40 border border-yellow-700 text-yellow-200 p-3 rounded text-sm" role="alert"></div>
+          <div id="fw-interest" class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-3">
+            <div class="flex justify-between items-center gap-2 flex-wrap">
+              <div>
+                <h3 class="font-black text-lg">Firewood list <span id="fw-interest-count" class="text-sm font-normal text-stone-400"></span></h3>
+                <p class="text-xs text-stone-400 mt-1">Customers waiting for wood. These are not included in sales totals until you convert them to a sale.</p>
+              </div>
+              <button type="button" id="fw-interest-refresh" class="text-xs text-stone-400 underline">Refresh list</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <select id="fw-interest-type" aria-label="Filter by recurring or one-time" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+                <option value="">All interests</option><option value="Recurring">Recurring</option><option value="One-time">One-time</option><option value="Bundle">Bundles</option>
+              </select>
+              <select id="fw-interest-status" aria-label="Filter by contact status" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+                <option value="active">Active customers</option><option value="requested">New, not contacted</option><option value="contacted">Contacted</option><option value="converted">Converted to sale</option><option value="dismissed">Dismissed</option><option value="">All statuses</option>
+              </select>
+              <input id="fw-interest-search" aria-label="Search firewood list" placeholder="Search interested customers..." class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+            </div>
+            <div id="fw-interest-error" class="hidden bg-yellow-900/40 border border-yellow-700 text-yellow-200 p-3 rounded text-sm" role="alert"></div>
+            <div id="fw-interest-list" class="space-y-3"></div>
+          </div>
+          <div id="fw-stats" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input id="fw-search" placeholder="Search customer, wood, or notes..." class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">
+            <select id="fw-filter-payment" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm"><option value="">All payments</option><option>Unpaid</option><option>Partial</option><option>Paid</option></select>
+            <label class="text-xs text-stone-400">From <input id="fw-from" type="date" class="px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-stone-200"></label>
+            <label class="text-xs text-stone-400">To <input id="fw-to" type="date" class="px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-stone-200"></label>
+          </div>
+          <div class="flex justify-between gap-2 text-xs text-stone-400 flex-wrap"><span id="fw-count"></span><span class="flex gap-3"><button id="fw-clear" class="underline">Clear filters</button><button id="fw-retry" class="underline">Refresh</button></span></div>
+          <div id="fw-list" class="space-y-3"></div>
+        </div>
+      </div>
+
       <!-- QUOTES -->
       <div id="tab-quotes" class="hidden space-y-4">
         <h2 class="font-black text-lg">Quotes</h2>
@@ -175,6 +230,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       </div>
       <div id="modal-body" class="space-y-4 text-sm"></div>
     </div>
+  </div>
+
+  <div id="fw-modal" class="hidden fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+    <form id="fw-form" class="bg-[#1A2018] p-6 rounded-2xl border border-[#3B5030] w-full max-w-lg max-h-[90vh] overflow-y-auto space-y-4"></form>
   </div>
 
   <script>
@@ -245,7 +304,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
 
     function switchTab(t) {
-      ['fleet','jobs','customers','quotes','messages','reports','completed'].forEach(id => {
+      ['fleet','jobs','customers','firewood','quotes','messages','reports','completed'].forEach(id => {
         document.getElementById('tab-'+id).classList.add('hidden');
       });
       document.getElementById('tab-'+t).classList.remove('hidden');
@@ -1252,6 +1311,698 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
 
 
+  </script>
+  <script>
+  (() => {
+    const fwDb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+      auth: { storageKey: 'oak-iron-firewood-auth', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false }
+    });
+    const $ = id => document.getElementById(id);
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+    const round = v => Math.round((num(v) + Number.EPSILON) * 100) / 100;
+    const money = v => num(v).toLocaleString('en-US', {style:'currency',currency:'USD'});
+    const today = () => {
+      const d = new Date();
+      return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+    };
+    const cls = 'w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm';
+    let sales = [], ready = false, signedIn = false, editing = null, busy = false, started = false, loadSeq = 0;
+    const cancelled = j => ['cancelled','canceled'].includes(String(j.status || '').trim().toLowerCase());
+    const sum = (rows, fn) => round(rows.reduce((s,r) => s + fn(r), 0));
+    const due = s => Math.max(0, round(num(s.total) - num(s.amount_paid)));
+    const forCustomer = c => sales.filter(s => s.customer_id != null && String(s.customer_id) === String(c.id));
+    const customerById = id => (state.customers || []).find(c => String(c.id) === String(id));
+
+    function card(label, value, note, red) {
+      return `<div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-center">
+        <div class="text-2xl font-black ${red ? 'text-red-400' : 'text-[#A3C78C]'}">${value}</div>
+        <div class="text-xs text-stone-300">${label}</div>
+        ${note ? `<div class="text-xs text-stone-500 mt-1">${note}</div>` : ''}
+      </div>`;
+    }
+    function totals() {
+      const now = today();
+      const dumpster = sum((state.jobs || []).filter(j => !cancelled(j)), j => num(j.total));
+      const firewood = sum(sales, s => num(s.total));
+      return {
+        dumpster, firewood,
+        month: sum(sales.filter(s => String(s.sale_date || '').slice(0,7) === now.slice(0,7)), s => num(s.total)),
+        year: sum(sales.filter(s => String(s.sale_date || '').slice(0,4) === now.slice(0,4)), s => num(s.total)),
+        unpaid: sum(sales, due)
+      };
+    }
+    function summaryCards() {
+      const t = totals();
+      const pending = signedIn ? 'Firewood not loaded' : 'Sign in under Firewood';
+      return card('Overall Sales', ready ? money(t.dumpster+t.firewood) : 'Pending', ready ? 'Dumpsters and firewood' : pending)
+        + card('Dumpster Sales', money(t.dumpster), 'Excludes cancelled jobs')
+        + card('Firewood Sales', ready ? money(t.firewood) : 'Pending', ready ? `${sales.length} sale${sales.length === 1 ? '' : 's'}` : pending)
+        + card('Firewood This Month', ready ? money(t.month) : 'Pending', ready ? `${money(t.year)} this year` : '')
+        + card('Firewood Unpaid', ready ? money(t.unpaid) : 'Pending', '', ready && t.unpaid > 0);
+    }
+    function renderSummary() {
+      if (!started) return;
+      $('sales-summary').innerHTML = summaryCards();
+    }
+    function statusMessage(msg) {
+      $('fw-status').textContent = msg || '';
+      $('fw-status').classList.toggle('hidden', !msg);
+    }
+    function saleName(s) {
+      const c = s.customer_id != null ? customerById(s.customer_id) : null;
+      return c ? (c.name || s.customer_name || '') : (s.customer_name || 'Walk-in customer');
+    }
+    let interests = [], interestsReady = false, interestSeq = 0, interestError = '', converting = null;
+
+    function interestDate(value) {
+      if (!value) return '';
+      const d = new Date(value);
+      return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',year:'numeric'});
+    }
+    function interestPlan(r) {
+      return r.interest_type === 'Recurring' ? 'Recurring • ' + (r.frequency || '') : 'One-time';
+    }
+    function renderInterests() {
+      if (!signedIn) {
+        interests = []; interestsReady = false; interestError = '';
+      }
+      const newCount = interests.filter(r => r.status === 'requested').length;
+      const tab = document.querySelector('.tab-btn[onclick="switchTab(\'firewood\')"]');
+      if (tab) tab.textContent = signedIn && newCount ? 'Firewood (' + newCount + ' new)' : 'Firewood';
+      const type = $('fw-interest-type').value;
+      const status = $('fw-interest-status').value;
+      const q = $('fw-interest-search').value.trim().toLowerCase();
+      const list = interests.filter(r => {
+        const active = r.status === 'requested' || r.status === 'contacted' || (r.status === 'converted' && r.interest_type === 'Recurring');
+        const hay = [r.customer_name,r.phone,r.email,r.unit,r.bundle_notes,r.delivery_address,r.notes,interestPlan(r)].join(' ').toLowerCase();
+        return (!type || (type === 'Bundle' ? r.unit === 'Bundle' : r.interest_type === type)) && (!status || (status === 'active' ? active : r.status === status)) && (!q || hay.includes(q));
+      });
+      $('fw-interest-count').textContent = interestsReady ? '(' + list.length + ' shown' + (newCount ? ', ' + newCount + ' new' : '') + ')' : '';
+      $('fw-interest-error').textContent = interestError;
+      $('fw-interest-error').classList.toggle('hidden',!interestError);
+      const labels = {requested:'New',contacted:'Contacted',converted:'Converted to sale',dismissed:'Dismissed'};
+      $('fw-interest-list').innerHTML = list.map(r => {
+        const button=(action,label,style='')=>'<button type="button" data-interest-action="'+action+'" data-id="'+esc(r.id)+'" class="px-3 py-1 rounded '+(style || 'border border-[#3B5030]')+'">'+label+'</button>';
+        const dial=String(r.phone || '').replace(/[^0-9+]/g,'');
+        const amount=r.unit==='Tote' ? esc(r.quantity)+' × Tote' : r.unit==='Bundle' ? esc(r.quantity)+' × Bundle' : esc(r.unit);
+        const canConvert=r.status==='requested' || r.status==='contacted' || (r.status==='converted' && r.interest_type==='Recurring');
+        return '<div class="bg-[#0F1410] p-4 rounded-xl border border-[#3B5030] space-y-2 text-sm" style="overflow-wrap:anywhere">'
+          + '<div class="flex justify-between gap-3 flex-wrap"><div><div class="font-bold">'+esc(r.customer_name)+'</div>'
+          + '<div class="text-xs text-stone-400">Signed up '+esc(interestDate(r.created_at))+' • '+amount+' • '+esc(interestPlan(r))+'</div></div>'
+          + '<div class="text-xs '+(r.status==='requested'?'text-[#D96D3B] font-bold':'text-stone-400')+'">'+esc(labels[r.status] || r.status)
+          + (r.status==='converted' && num(r.conversion_count)>1?' ('+esc(r.conversion_count)+' sales)':'')+'</div></div>'
+          + '<div class="flex gap-3 flex-wrap text-xs"><a class="underline text-[#A3C78C]" href="tel:'+esc(dial)+'">Call '+esc(r.phone)+'</a>'
+          + '<a class="underline text-[#A3C78C]" href="sms:'+esc(dial)+'">Text</a>'
+          + (r.email?'<a class="underline text-[#A3C78C]" href="mailto:'+esc(r.email)+'">'+esc(r.email)+'</a>':'')+'</div>'
+          + '<div class="text-xs text-stone-400">'+'<b>Delivery address:</b> '+esc(r.delivery_address)
+          + (r.contacted_at?' • Last contacted '+esc(interestDate(r.contacted_at)):'')+'</div>'
+          + (r.unit==='Bundle'?'<div class="text-xs text-[#A3C78C] whitespace-pre-wrap">Bundles requested: '+esc(r.quantity)+(r.bundle_notes?' • '+esc(r.bundle_notes):'')+'</div>':'')
+          + (r.notes?'<div class="text-xs text-stone-400 whitespace-pre-wrap">'+esc(r.notes)+'</div>':'')
+          + '<div class="flex gap-2 flex-wrap">'
+          + (r.status==='requested' || (r.status==='converted' && r.interest_type==='Recurring') ? button('contacted',r.status==='requested'?'Mark Contacted':'Mark Contacted Again') : '')
+          + (r.status==='contacted'?button('uncontacted','Mark Not Contacted'):'')
+          + (canConvert?button('convert',r.status==='converted'?'Record Another Sale':'Convert to Sale','bg-[#4A633C] text-white'):'')
+          + (r.status!=='dismissed'?button('dismissed','Dismiss','border border-red-800 text-red-300'):button('restore','Restore'))
+          + '</div></div>';
+      }).join('') || (interestsReady ? '<p class="text-sm text-stone-500">No customers on this firewood list.</p>' : '');
+    }
+
+    async function loadInterests() {
+      if (!started || !signedIn) return;
+      const seq=++interestSeq;
+      try {
+        const all=[];
+        for(let offset=0;;offset+=500) {
+          const {data,error}=await fwDb.from('oak_firewood_requests').select('*')
+            .order('created_at',{ascending:false}).order('id',{ascending:true})
+            .range(offset,offset+499);
+          if(error) throw error;
+          all.push(...(data || []));
+          if(!data || data.length<500) break;
+        }
+        if(seq!==interestSeq || !signedIn) return;
+        interests=all; interestsReady=true; interestError='';
+      } catch(e) {
+        if(seq!==interestSeq || !signedIn) return;
+        interests=[]; interestsReady=false;
+        interestError='The firewood list could not be loaded. Check that you ran firewood-v7.sql in Supabase, then try again. '+(e.message || '');
+      }
+      renderInterests();
+    }
+
+    function matchedInterestCustomer(r) {
+      const phone=v=>{
+        let d=String(v || '').replace(/\D/g,'');
+        if(d.length===11 && d.startsWith('1')) d=d.slice(1);
+        return d;
+      };
+      const customers=state.customers || [];
+      const byPhone=customers.filter(c=>phone(r.phone) && phone(c.phone)===phone(r.phone));
+      if(byPhone.length===1) return byPhone[0].id;
+      if(byPhone.length>1) return null;
+      const byEmail=r.email?customers.filter(c=>String(c.email || '').trim().toLowerCase()===String(r.email).trim().toLowerCase()):[];
+      return byEmail.length===1?byEmail[0].id:null;
+    }
+
+    function renderList() {
+      renderInterests();
+      if (!started) return;
+      $('fw-auth').classList.toggle('hidden', signedIn);
+      $('fw-content').classList.toggle('hidden', !signedIn);
+      $('fw-new').disabled = !ready;
+      const t = totals();
+      $('fw-stats').innerHTML = ready
+        ? card('All-Time Firewood', money(t.firewood), `${sales.length} sales`)
+          + card('This Month', money(t.month), '')
+          + card('This Year', money(t.year), '')
+          + card('Unpaid Balance', money(t.unpaid), '', t.unpaid > 0)
+        : '';
+      const q = $('fw-search').value.trim().toLowerCase();
+      const payment = $('fw-filter-payment').value;
+      const from = $('fw-from').value, to = $('fw-to').value;
+      const list = sales.filter(s => {
+        const hay = [saleName(s),s.wood_type,s.wood_condition,s.unit,s.notes,s.delivery_address,s.payment_method].join(' ').toLowerCase();
+        return (!q || hay.includes(q)) && (!payment || s.payment_status === payment)
+          && (!from || s.sale_date >= from) && (!to || s.sale_date <= to);
+      });
+      $('fw-count').textContent = ready ? `${list.length} sale${list.length === 1 ? '' : 's'} shown, ${money(sum(list,s => num(s.total)))}` : '';
+      $('fw-list').innerHTML = list.map(s => `
+        <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-2 text-sm">
+          <div class="flex justify-between gap-3 flex-wrap">
+            <div>
+              <div class="font-bold">${esc(saleName(s))}</div>
+              <div class="text-xs text-stone-400">${esc(s.sale_date)} • ${esc(s.quantity)} × ${esc(s.unit)} • ${esc(s.wood_condition)} ${esc(s.wood_type)}</div>
+            </div>
+            <div class="text-right">
+              <div class="font-bold text-[#A3C78C]">${money(s.total)}</div>
+              <div class="text-xs ${due(s)>0?'text-red-400':'text-stone-400'}">${esc(s.payment_status)}${due(s)>0 ? ' • '+money(due(s))+' owed' : ''}</div>
+            </div>
+          </div>
+          <div class="text-xs text-stone-400">${esc(s.fulfillment)}${s.fulfillment === 'Delivery' && s.delivery_date ? ' • '+esc(s.delivery_date) : ''}${s.fulfillment === 'Delivery' && s.delivery_address ? ' • '+esc(s.delivery_address) : ''}${num(s.delivery_fee) ? ' • '+money(s.delivery_fee)+' delivery fee' : ''}${s.payment_method ? ' • '+esc(s.payment_method) : ''}</div>
+          ${s.notes ? `<div class="text-xs text-stone-400 whitespace-pre-wrap">${esc(s.notes)}</div>` : ''}
+          <div class="flex gap-2 flex-wrap">
+            <button data-fw-action="edit" data-id="${esc(s.id)}" class="px-3 py-1 rounded border border-[#3B5030]">Edit</button>
+            ${s.payment_status !== 'Paid' ? `<button data-fw-action="paid" data-id="${esc(s.id)}" class="px-3 py-1 rounded bg-[#4A633C] text-white">Mark Paid</button>` : ''}
+            <button data-fw-action="delete" data-id="${esc(s.id)}" class="px-3 py-1 rounded border border-red-800 text-red-300">Delete</button>
+          </div>
+        </div>`).join('') || (ready ? '<p class="text-stone-500">No firewood sales to show.</p>' : '');
+    }
+
+    function customerExtra(c) {
+      if (!ready) return '';
+      const rows = forCustomer(c);
+      const fw = sum(rows, s => num(s.total));
+      const dumpster = sum(jobsForCustomer(c).filter(j => !cancelled(j)), j => num(j.total));
+      return `<div class="text-xs text-[#A3C78C]">Dumpsters: ${money(dumpster)} • Firewood: ${money(fw)} (${rows.length}) • Combined: <b>${money(dumpster+fw)}</b></div>`;
+    }
+
+    const originalRenderCustomers = renderCustomers;
+    window.renderCustomers = renderCustomers = function() {
+      originalRenderCustomers();
+      if (!started || !ready) return;
+      const q = ($('cust-search')?.value || '').toLowerCase();
+      const filtered = state.customers.filter(c =>
+        !q || c.name.toLowerCase().includes(q) || (c.phone||'').includes(q) || (c.email||'').toLowerCase().includes(q));
+      Array.from($('customers-list').children).forEach((el,i) => {
+        if (!filtered[i]) return;
+        const extra = document.createElement('div');
+        extra.className = 'mt-1';
+        extra.innerHTML = customerExtra(filtered[i]);
+        el.appendChild(extra);
+      });
+    };
+
+    let modalCustomer = null;
+    const originalOpenCustomer = openCustomer;
+    window.openCustomer = openCustomer = function(id) {
+      originalOpenCustomer(id);
+      const c = state.customers.find(x => x.id === id);
+      modalCustomer = c ? c.id : null;
+      if (!c) return;
+      const section = document.createElement('div');
+      section.id = 'fw-customer-detail';
+      section.className = 'space-y-2';
+      const saveButton = Array.from($('modal-body').children).find(el => el.tagName === 'BUTTON' && (el.getAttribute('onclick') || '').startsWith('saveCustomer'));
+      $('modal-body').insertBefore(section, saveButton || null);
+      renderCustomerDetail();
+    };
+    function renderCustomerDetail() {
+      const section = $('fw-customer-detail');
+      if (!section || modalCustomer === null) return;
+      const c = customerById(modalCustomer);
+      if (!c) return;
+      const rows = forCustomer(c);
+      section.innerHTML = `<label class="text-xs text-stone-400">Firewood History & Combined Sales</label>
+        ${ready ? customerExtra(c) + (sum(rows,due)>0 ? `<div class="text-xs text-red-400">Firewood balance owed: ${money(sum(rows,due))}</div>` : '')
+          + `<div class="text-xs text-stone-400 space-y-1 max-h-40 overflow-y-auto">${rows.map(s =>
+            `<div class="bg-[#0F1410] p-2 rounded">${esc(s.sale_date)} • ${esc(s.quantity)} × ${esc(s.unit)} • ${esc(s.wood_type)} • ${money(s.total)} • ${esc(s.payment_status)}</div>`
+          ).join('') || '<div>No firewood sales yet</div>'}</div>
+          <button id="fw-customer-new" class="px-3 py-1 rounded border border-[#3B5030] text-sm">+ Firewood Sale</button>`
+          : '<div class="text-xs text-stone-400">Sign in under the Firewood tab to see firewood sales.</div>'}`;
+      if ($('fw-customer-new')) $('fw-customer-new').onclick = () => {
+        const hasChanges = customerModalDirty();
+        if (hasChanges && !confirm('Discard unsaved customer changes and open a new firewood sale?')) return;
+        closeModal();
+        switchTab('firewood');
+        openForm(null, String(c.id));
+      };
+      rememberCustomerModal();
+    }
+    let modalSnapshot = '';
+    function modalValues() {
+      return JSON.stringify(Array.from($('modal-body').querySelectorAll('input,select,textarea')).map(e => e.value));
+    }
+    function rememberCustomerModal() { modalSnapshot = modalValues(); }
+    function customerModalDirty() { return modalSnapshot !== modalValues(); }
+
+    function refreshAll() {
+      renderSummary();
+      renderList();
+      if ($('customers-list')) renderCustomers();
+      const section = $('fw-customer-detail');
+      if (section && !$('cust-modal').classList.contains('hidden') && !customerModalDirty()) renderCustomerDetail();
+      if (!$('tab-reports').classList.contains('hidden')) renderReports();
+    }
+
+    async function loadSales() {
+      if (!started || !signedIn) return;
+      const seq = ++loadSeq;
+      try {
+        const all = [];
+        for (let offset=0;;offset+=500) {
+          const {data,error} = await fwDb.from('oak_firewood_sales').select('*')
+            .order('sale_date',{ascending:false}).order('created_at',{ascending:false}).order('id',{ascending:true})
+            .range(offset,offset+499);
+          if (error) throw error;
+          all.push(...(data || []));
+          if (!data || data.length < 500) break;
+        }
+        if (seq !== loadSeq || !signedIn) return;
+        sales = all;
+        ready = true;
+        statusMessage('');
+      } catch (e) {
+        if (seq !== loadSeq) return;
+        ready = false;
+        statusMessage('Firewood sales could not be loaded. Check that you ran firewood-v7.sql in Supabase, then try again. ' + (e.message || ''));
+      }
+      await loadInterests();
+      if (seq !== loadSeq) return;
+      refreshAll();
+    }
+
+    async function verifySession(session) {
+      if (!session) {
+        signedIn = false; ready = false; sales = [];
+        return;
+      }
+      const {data,error} = await fwDb.rpc('oak_is_firewood_admin');
+      if (error) throw error;
+      if (data !== true) throw new Error('This account is not allowed to access firewood sales.');
+      signedIn = true;
+    }
+
+    async function startFirewood() {
+      started = true;
+      renderSummary();
+      try {
+        const {data,error} = await fwDb.auth.getSession();
+        if (error) throw error;
+        await verifySession(data && data.session);
+        if (signedIn) await loadSales();
+        else refreshAll();
+      } catch(e) {
+        signedIn = false; ready = false; sales = [];
+        refreshAll();
+        $('fw-auth-error').textContent = e.message || 'Could not load firewood sales.';
+      }
+    }
+
+    async function login(email,password) {
+      const {data,error} = await fwDb.auth.signInWithPassword({email,password});
+      if (error) throw error;
+      try {
+        await verifySession(data.session);
+      } catch(e) {
+        await fwDb.auth.signOut({scope:'local'});
+        signedIn = false;
+        throw e;
+      }
+      if (!signedIn) throw new Error('Sign-in failed. Try again.');
+    }
+
+    $('fw-auth').addEventListener('submit', async e => {
+      e.preventDefault();
+      const button = $('fw-auth-submit');
+      button.disabled = true;
+      $('fw-auth-error').textContent = '';
+      try {
+        await login($('fw-email').value.trim(), $('fw-password').value);
+        $('fw-password').value = '';
+        started = true;
+        await loadSales();
+      } catch(err) {
+        $('fw-auth-error').textContent = err.message || 'Sign-in failed.';
+        refreshAll();
+      } finally { button.disabled = false; }
+    });
+
+    const originalCheckPw = checkPw;
+    let mainLoggingIn = false;
+    window.checkPw = checkPw = async function() {
+      const email = $('fw-main-email').value.trim();
+      if (!email) {
+        const wasHidden = $('admin-view').classList.contains('hidden');
+        originalCheckPw();
+        if (!$('admin-view').classList.contains('hidden') && wasHidden) startFirewood();
+        return;
+      }
+      if (mainLoggingIn) return;
+      mainLoggingIn = true;
+      const err = $('pw-error');
+      err.classList.add('hidden');
+      try {
+        await login(email,$('pw').value);
+        $('pw').value = '';
+        const wasHidden = $('admin-view').classList.contains('hidden');
+        $('login-screen').classList.add('hidden');
+        $('admin-view').classList.remove('hidden');
+        renderAll();
+        loadBookings();
+        loadCustomers();
+        if (wasHidden) setInterval(loadBookings,30000);
+        started = true;
+        await loadSales();
+      } catch(e) {
+        err.textContent = e.message || 'Incorrect email or password';
+        err.classList.remove('hidden');
+      } finally { mainLoggingIn = false; }
+    };
+
+    $('fw-signout').onclick = async () => {
+      const {error} = await fwDb.auth.signOut({scope:'local'});
+      if (error) return alert(error.message);
+      ++loadSeq;
+      signedIn = false; ready = false; sales = [];
+      closeForm();
+      statusMessage('');
+      location.reload();
+    };
+
+    fwDb.auth.onAuthStateChange((event,session) => {
+      if (event === 'SIGNED_OUT') {
+        ++loadSeq;
+        signedIn = false; ready = false; sales = [];
+        setTimeout(() => {
+          closeForm();
+          refreshAll();
+          // Never leave the dashboard open after its signed-in session ends.
+          if ($('fw-main-email').value.trim()) {
+            $('admin-view').classList.add('hidden');
+            $('login-screen').classList.remove('hidden');
+            location.reload();
+          }
+        },0);
+      }
+    });
+
+    const originalSwitch = switchTab;
+    window.switchTab = switchTab = function(t) {
+      const active = document.querySelector('.tab-btn[onclick="switchTab(\'' + t + '\')"]');
+      // Call the original behavior through the saved handler.
+      originalSwitch(t);
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('tab-active'));
+      if (active) active.classList.add('tab-active');
+      if (t === 'customers') { renderCustomers(); refreshClientDropdown(); }
+      if (t === 'completed') renderCompleted();
+      if (t === 'firewood' && signedIn) loadSales();
+      if (t === 'firewood') renderList();
+      renderSummary();
+    };
+
+    // Wrap synchronous renderers so existing job changes keep totals current.
+    for (const name of ['updateClientSpend','renderAll']) {
+      const original = window[name];
+      const wrapped = function(...args) {
+        const result = original.apply(this,args);
+        renderSummary();
+        return result;
+      };
+      window[name] = wrapped;
+      if (name === 'updateClientSpend') updateClientSpend = wrapped;
+      if (name === 'renderAll') renderAll = wrapped;
+    }
+    const originalLoadCustomers = loadCustomers;
+    window.loadCustomers = loadCustomers = async function(...args) {
+      const result = await originalLoadCustomers.apply(this,args);
+      if (started) {
+        updateClientSpend();
+        renderCustomers();
+        refreshClientDropdown();
+        renderSummary();
+        if (!$('tab-firewood').classList.contains('hidden')) renderList();
+      }
+      return result;
+    };
+    const originalReports = renderReports;
+    window.renderReports = renderReports = function() {
+      originalReports();
+      if (started) $('reports-content').insertAdjacentHTML('afterbegin',summaryCards());
+    };
+
+    function options(values, selected) {
+      const arr = values.includes(selected) || !selected ? values : [...values,selected];
+      return arr.map(v => `<option value="${esc(v)}" ${v===selected?'selected':''}>${esc(v)}</option>`).join('');
+    }
+    function field(label,name,type,value,attrs='') {
+      return `<label class="block text-xs text-stone-400">${label}<input id="f-${name}" type="${type}" value="${esc(value)}" ${attrs} class="${cls} mt-1 text-stone-200"></label>`;
+    }
+    function selectField(label,name,values,value) {
+      return `<label class="block text-xs text-stone-400">${label}<select id="f-${name}" class="${cls} mt-1 text-stone-200">${options(values,value)}</select></label>`;
+    }
+
+    function openForm(id,presetCustomer,interest) {
+      if (!ready) return alert('Sign in to Firewood and make sure sales are loaded first.');
+      editing = id ? sales.find(s => String(s.id) === String(id)) : null;
+      if (id && !editing) return;
+      converting = interest || null;
+      const interestPreset = converting ? {
+        sale_date:today(),customer_id:matchedInterestCustomer(converting),customer_name:converting.customer_name,
+        wood_type:'Mixed hardwood',wood_condition:'Kiln dried',quantity:converting.quantity,unit:converting.unit,
+        price_per_unit:'',delivery_fee:0,fulfillment:'Delivery',
+        delivery_address:converting.delivery_address || '',
+        delivery_date:'',payment_status:'Unpaid',amount_paid:0,payment_method:'',
+        notes:[
+          'Firewood list: '+interestPlan(converting),
+          'Phone: '+converting.phone,
+          converting.email?'Email: '+converting.email:'',
+          converting.unit==='Bundle'?'Bundles requested: '+converting.quantity+(converting.bundle_notes?' • '+converting.bundle_notes:''):'',
+          converting.notes || ''
+        ].filter(Boolean).join('\n')
+      } : null;
+      const s = editing || interestPreset || {sale_date:today(),customer_id:presetCustomer || null,customer_name:'',wood_type:'Mixed hardwood',wood_condition:'Seasoned',quantity:1,unit:'Face cord',price_per_unit:'',delivery_fee:0,fulfillment:'Delivery',delivery_address:'',delivery_date:'',payment_status:'Unpaid',amount_paid:0,payment_method:'',notes:''};
+      let customerOptions = `<option value="">Walk-in or unlisted customer</option>`;
+      (state.customers || []).forEach(c => {
+        customerOptions += `<option value="${esc(c.id)}" ${s.customer_id != null && String(s.customer_id)===String(c.id)?'selected':''}>${esc(c.name)}${c.phone?' • '+esc(c.phone):''}</option>`;
+      });
+      if (s.customer_id != null && !customerById(s.customer_id)) {
+        customerOptions += `<option selected value="${esc(s.customer_id)}">${esc(s.customer_name)} (previous customer)</option>`;
+      }
+      $('fw-form').innerHTML = `
+        <div class="flex justify-between items-center"><h3 class="font-black text-lg text-white">${editing?'Edit Firewood Sale':converting?'Convert to Firewood Sale':'New Firewood Sale'}</h3><button type="button" id="fw-close" class="text-stone-400 text-sm">Close</button></div>
+        <label class="block text-xs text-stone-400">Customer<select id="f-customer" class="${cls} mt-1 text-stone-200">${customerOptions}</select></label>
+        <div id="f-walkin-wrap">${field('Walk-in customer name (optional)','walkin','text',s.customer_id ? '' : (s.customer_name === 'Walk-in customer' ? '' : s.customer_name))}</div>
+        <button type="button" id="fw-add-customer" class="text-xs text-[#A3C78C] underline">+ Add a new customer</button>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          ${field('Sale date','date','date',s.sale_date,'required')}
+          ${selectField('Wood type','wood',['Mixed hardwood','Oak','Cherry','Maple','Ash','Hickory','Other'],s.wood_type)}
+          ${selectField('Condition','condition',['Seasoned','Green','Kiln dried'],s.wood_condition)}
+          ${selectField('Unit','unit',['Tote','Bundle','15-yard dumpster load','Face cord','Half face cord','Full cord','Truckload'],s.unit)}
+          ${field('Quantity','quantity','number',s.quantity,'required min="0.01" step="0.01"')}
+          ${field('Price per unit ($)','price','number',s.price_per_unit,'required min="0" step="0.01"')}
+          ${editing && editing.fulfillment==='Pickup' ? selectField('Previous pickup record','fulfillment',['Pickup','Delivery'],s.fulfillment) : '<input type="hidden" id="f-fulfillment" value="Delivery">'}
+          <div id="f-fee-wrap">${field('Delivery fee ($)','fee','number',s.delivery_fee || 0,'min="0" step="0.01"')}</div>
+        </div>
+        <div id="f-delivery" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          ${field('Delivery address','address','text',s.delivery_address || '', converting ? 'required' : '')}
+          ${field('Delivery date','delivery-date','date',s.delivery_date || '')}
+        </div>
+        <div class="bg-[#0F1410] p-3 rounded border border-[#3B5030] flex justify-between"><span>Total</span><b id="f-total" class="text-[#A3C78C]"></b></div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          ${selectField('Payment status','payment',['Unpaid','Partial','Paid'],s.payment_status)}
+          ${field('Amount paid ($)','paid','number',s.amount_paid || 0,'min="0" step="0.01"')}
+          ${selectField('Payment method','method',['','Cash','Card','Venmo','Check','Other'],s.payment_method || '')}
+        </div>
+        <label class="block text-xs text-stone-400">Notes<textarea id="f-notes" rows="2" class="${cls} mt-1 text-stone-200">${esc(s.notes || '')}</textarea></label>
+        <div id="f-error" class="text-sm text-red-400 hidden" role="alert"></div>
+        <button type="submit" id="f-save" class="w-full py-2 rounded bg-[#4A633C] text-white font-bold text-sm">Save Sale</button>`;
+      $('fw-close').onclick = closeForm;
+      $('fw-form').addEventListener('input', updateForm);
+      $('fw-form').addEventListener('change', event => {
+        if (event.target.id === 'f-customer' && $('f-customer').value) {
+          const c = customerById($('f-customer').value);
+          if (c && !$('f-address').value && c.addresses && c.addresses[0]) $('f-address').value = c.addresses[0].street || '';
+        }
+        updateForm();
+      });
+      $('fw-add-customer').onclick = addCustomer;
+      updateForm();
+      $('fw-modal').classList.remove('hidden');
+    }
+    function closeForm() { $('fw-modal').classList.add('hidden'); editing = null; converting = null; }
+    function calculatedTotal() {
+      return round(num($('f-quantity').value)*num($('f-price').value) + ($('f-fulfillment').value === 'Delivery' ? num($('f-fee').value) : 0));
+    }
+    function updateForm() {
+      if (!$('f-quantity')) return;
+      const delivery = $('f-fulfillment').value === 'Delivery';
+      $('f-delivery').classList.toggle('hidden',!delivery);
+      $('f-fee-wrap').classList.toggle('hidden',!delivery);
+      $('f-walkin-wrap').classList.toggle('hidden',!!$('f-customer').value);
+      const total = calculatedTotal();
+      $('f-total').textContent = money(total);
+      const p = $('f-payment').value;
+      $('f-paid').readOnly = p !== 'Partial';
+      if (p === 'Paid') $('f-paid').value = total.toFixed(2);
+      if (p === 'Unpaid') $('f-paid').value = '0';
+    }
+
+    // Add customers through the existing Customers table, preserving its fields.
+    async function addCustomer() {
+      const name = prompt('New customer name:');
+      if (!name || !name.trim()) return;
+      const c = {id:Date.now().toString(),name:name.trim(),phone:'',email:'',preferredContact:'Phone',type:'Homeowner',balance:0,customPrice:null,addresses:[],jobs:[]};
+      try {
+        const {error} = await sb.from('Customers').upsert({
+          id:c.id,Name:c.name,Phone:'',Email:'',PreferredContact:'Phone',Type:'Homeowner',
+          Balance:0,CustomPrice:null,Addresses:[],Notes:''
+        },{onConflict:'id'});
+        if (error) throw error;
+        state.customers.push(c);
+        save();
+        renderCustomers();
+        refreshClientDropdown();
+        const option = document.createElement('option');
+        option.value = c.id; option.textContent = c.name;
+        $('f-customer').appendChild(option);
+        $('f-customer').value = c.id;
+        updateForm();
+      } catch(e) { showError('Could not add customer: ' + (e.message || e)); }
+    }
+    function showError(msg) { $('f-error').textContent=msg; $('f-error').classList.remove('hidden'); }
+
+    $('fw-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      if (busy || !ready) return;
+      const quantity=num($('f-quantity').value), price=num($('f-price').value);
+      const delivery=$('f-fulfillment').value==='Delivery';
+      const fee=delivery?num($('f-fee').value):0;
+      const total=calculatedTotal();
+      const payment=$('f-payment').value;
+      const paid=payment==='Paid'?total:payment==='Unpaid'?0:round($('f-paid').value);
+      if (!$('f-date').value || quantity<=0 || $('f-price').value==='' || price<0 || fee<0) return showError('Enter a sale date, a quantity greater than zero, and valid prices.');
+      if (payment==='Partial' && (paid<=0 || paid>=total)) return showError('A partial payment must be more than $0 and less than the total.');
+      const cid=$('f-customer').value;
+      const c=cid?customerById(cid):null;
+      const row={
+        sale_date:$('f-date').value,
+        customer_id:cid || null,
+        customer_name:c?c.name:(cid && editing?editing.customer_name:($('f-walkin').value.trim() || 'Walk-in customer')),
+        wood_type:$('f-wood').value,wood_condition:$('f-condition').value,
+        quantity,unit:$('f-unit').value,price_per_unit:price,delivery_fee:fee,total,
+        fulfillment:$('f-fulfillment').value,
+        delivery_address:delivery?$('f-address').value.trim():'',
+        delivery_date:delivery?($('f-delivery-date').value || null):null,
+        payment_status:payment,amount_paid:paid,
+        payment_method:$('f-method').value,
+        notes:$('f-notes').value.trim(),
+        updated_at:new Date().toISOString()
+      };
+      if(converting && (!$('f-address').value.trim() || !delivery)) return showError('Enter a delivery address.');
+      busy=true; $('f-save').disabled=true;
+      try {
+        const query=converting
+          ? fwDb.rpc('oak_convert_firewood_request',{p_request_id:converting.id,p_sale:row,p_expected_count:num(converting.conversion_count)})
+          : (editing
+            ? fwDb.from('oak_firewood_sales').update(row).eq('id',editing.id)
+            : fwDb.from('oak_firewood_sales').insert(row)).select();
+        const {data,error}=await query;
+        if(error) throw error;
+        if(!data || !data.length) throw new Error('The database did not save this sale. Sign in again and retry.');
+        closeForm();
+        await loadSales();
+      } catch(err) { showError('Could not save sale: '+(err.message || err)); }
+      finally { busy=false; if($('f-save')) $('f-save').disabled=false; }
+    });
+
+    $('fw-list').addEventListener('click',async e=>{
+      const b=e.target.closest('[data-fw-action]');
+      if(!b || busy || !ready) return;
+      const s=sales.find(x=>String(x.id)===b.dataset.id);
+      if(!s) return;
+      const action=b.dataset.fwAction;
+      if(action==='edit') return openForm(s.id);
+      if(action==='delete' && !confirm('Delete this firewood sale?')) return;
+      busy=true; b.disabled=true;
+      try {
+        const query=action==='delete'
+          ? fwDb.from('oak_firewood_sales').delete().eq('id',s.id)
+          : fwDb.from('oak_firewood_sales').update({payment_status:'Paid',amount_paid:num(s.total),updated_at:new Date().toISOString()}).eq('id',s.id);
+        const {data,error}=await query.select();
+        if(error) throw error;
+        if(!data || !data.length) throw new Error('No sale was changed. Sign in again and retry.');
+        await loadSales();
+      } catch(err) { alert('Could not change sale: '+(err.message || err)); }
+      finally { busy=false; b.disabled=false; }
+    });
+    $('fw-new').onclick=()=>openForm(null,null);
+    $('fw-retry').onclick=loadSales;
+    $('fw-interest-refresh').onclick=loadInterests;
+    ['fw-interest-type','fw-interest-status','fw-interest-search'].forEach(id=>$(id).addEventListener('input',renderInterests));
+    $('fw-interest-list').addEventListener('click',async e=>{
+      const b=e.target.closest('[data-interest-action]');
+      if(!b || busy || !signedIn || !interestsReady) return;
+      const r=interests.find(x=>String(x.id)===b.dataset.id);
+      if(!r) return;
+      const action=b.dataset.interestAction;
+      if(action==='convert') return openForm(null,null,r);
+      const now=new Date().toISOString();
+      let change;
+      if(action==='contacted') change={status:r.status==='converted'?'converted':'contacted',contacted_at:now,updated_at:now};
+      else if(action==='uncontacted') change={status:'requested',contacted_at:null,updated_at:now};
+      else if(action==='dismissed') {
+        if(!confirm('Dismiss '+r.customer_name+' from the firewood list? You can restore this customer later by filtering for Dismissed.')) return;
+        change={status:'dismissed',updated_at:now};
+      } else if(action==='restore') {
+        change={status:num(r.conversion_count)>0?'converted':(r.contacted_at?'contacted':'requested'),updated_at:now};
+      } else return;
+      busy=true; b.disabled=true;
+      try {
+        const {data,error}=await fwDb.from('oak_firewood_requests').update(change).eq('id',r.id).eq('status',r.status).select();
+        if(error) throw error;
+        if(!data || !data.length) throw new Error('This entry changed or could not be saved. Refresh the list and try again.');
+        await loadInterests();
+      } catch(err) { alert('Could not change firewood list: '+(err.message || err)); }
+      finally { busy=false; b.disabled=false; }
+    });
+    setInterval(()=>{if(started && signedIn && !document.hidden) loadInterests();},60000);
+    ['fw-search','fw-filter-payment','fw-from','fw-to'].forEach(id=>$(id).addEventListener('input',renderList));
+    $('fw-clear').onclick=()=>{ ['fw-search','fw-filter-payment','fw-from','fw-to'].forEach(id=>$(id).value=''); renderList(); };
+    $('fw-export').onclick=()=>{
+      if(!ready) return;
+      const keys=['sale_date','customer_name','wood_type','wood_condition','quantity','unit','price_per_unit','delivery_fee','total','fulfillment','delivery_address','delivery_date','payment_status','amount_paid','payment_method','notes'];
+      const csv=v=>{
+        let s=String(v ?? '');
+        if(typeof v==='string' && /^[=+\-@\t\r]/.test(s)) s="'"+s;
+        return '"'+s.replace(/"/g,'""')+'"';
+      };
+      const rows=[keys,...sales.map(s=>keys.map(k=>k==='customer_name'?saleName(s):s[k]))];
+      const blob=new Blob([rows.map(r=>r.map(csv).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+      const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='firewood-sales-'+today()+'.csv'; a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    };
+  })();
   </script>
 </body>
 </html>
