@@ -289,6 +289,64 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
 
     function save() { localStorage.setItem('oi_admin', JSON.stringify(state)); }
 
+    // Weight and scale sheet photos are saved in Supabase (Bookings.WeightLbs, Bookings.ScaleReceiptPath
+    // and the private "scale-receipts" storage bucket) so they stay saved on every device.
+    // feesStore (this browser only) is kept as a backup copy.
+    const SCALE_BUCKET = 'scale-receipts';
+    const receiptUrlCache = {};
+
+    function dataUrlToBlob(dataUrl) {
+      const parts = String(dataUrl).split(',');
+      const mime = (parts[0].match(/data:([^;]+)/) || [])[1] || 'image/jpeg';
+      const bin = atob(parts[1] || '');
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return new Blob([arr], { type: mime });
+    }
+
+    async function signedReceiptUrl(path) {
+      if (!path) return null;
+      const cached = receiptUrlCache[path];
+      if (cached && cached.exp > Date.now()) return cached.url;
+      try {
+        const { data, error } = await sb.storage.from(SCALE_BUCKET).createSignedUrl(path, 60 * 60 * 12);
+        if (error || !data || !data.signedUrl) { console.error('Scale receipt link failed', error); return null; }
+        receiptUrlCache[path] = { url: data.signedUrl, exp: Date.now() + 10 * 60 * 60 * 1000 };
+        return data.signedUrl;
+      } catch (e) { console.error('Scale receipt link failed', e); return null; }
+    }
+
+    async function uploadReceiptBlob(jobId, blob) {
+      const path = String(jobId) + '/' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '.jpg';
+      const { error } = await sb.storage.from(SCALE_BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+      if (error) throw error;
+      const { data, error: dbErr } = await sb.from('Bookings').update({ ScaleReceiptPath: path }).eq('id', jobId).select('id');
+      if (dbErr) throw dbErr;
+      if (!data || !data.length) throw new Error('Booking not found when saving the receipt');
+      return path;
+    }
+
+    async function saveWeightToDb(jobId, lbs) {
+      try {
+        const { data, error } = await sb.from('Bookings').update({ WeightLbs: lbs }).eq('id', jobId).select('id');
+        if (error) throw error;
+        if (!data || !data.length) throw new Error('Booking not found');
+        return true;
+      } catch (e) {
+        console.error('Weight save failed', e);
+        alert('The weight was kept on this device, but it could not be saved to the database. Check your connection and enter it again.');
+        return false;
+      }
+    }
+
+    function recalcJobFees(job) {
+      const overLbs = Math.max(0, (parseInt(job.weight) || 0) - 4000);
+      job.overage = +(overLbs / 2000 * 95).toFixed(2);
+      job.daysFee = (job.extraDays || 0) * 15;
+      job.boardsFee = job.boards ? 20 : 0;
+      job.feesTotal = job.overage + job.daysFee + job.boardsFee;
+    }
+
     function checkPw() {
       // Current password remains oakiron2026 until you change it
       if (document.getElementById('pw').value === 'oakiron2026') {
@@ -356,8 +414,18 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const { data, error } = await sb.from('Bookings').select('*').order('id', { ascending: false });
       if (error) console.error('Load bookings error', error);
       if (data) {
+        const receiptJobs = [];
         state.jobs = data.map(b => {
           const f = feesStore[b.id] || {};
+          const dbWeight = (b.WeightLbs === null || b.WeightLbs === undefined) ? null : (parseInt(b.WeightLbs) || 0);
+          if (dbWeight === null && f.weight) {
+            // Weight saved only in this browser before: copy it up to the database once
+            sb.from('Bookings').update({ WeightLbs: parseInt(f.weight) || 0 }).eq('id', b.id).is('WeightLbs', null)
+              .then(({ error }) => { if (error) console.error('Weight backup copy failed', error); });
+          }
+          const receiptPath = b.ScaleReceiptPath || null;
+          if (receiptPath) receiptJobs.push({ id: b.id, path: receiptPath });
+          else if (f.scaleReceipt && String(f.scaleReceipt).startsWith('data:')) pendingReceiptBackups.push({ id: b.id, dataUrl: f.scaleReceipt });
           return {
             id: b.id,
             name: b.Name || b.name,
@@ -370,14 +438,15 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             notes: b.Notes || b.notes || '',
             clientId: f.clientId || b.ClientId || b.clientId || '',
             bin: f.bin || '—',
-            weight: f.weight || 0,
+            weight: dbWeight !== null ? dbWeight : (f.weight || 0),
             overage: f.overage || 0,
             extraDays: f.extraDays || 0,
             daysFee: f.daysFee || 0,
             boards: f.boards || 0,
             boardsFee: f.boardsFee || 0,
             feesTotal: f.feesTotal || 0,
-            scaleReceipt: f.scaleReceipt || null,
+            scaleReceipt: receiptPath ? ((receiptUrlCache[receiptPath] || {}).url || null) : (f.scaleReceipt || null),
+            scaleReceiptPath: receiptPath,
             pickupDate: f.pickupDate || '',
             material: f.material || '',
             paymentStatus: f.paymentStatus || 'Unpaid',
@@ -386,6 +455,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             overageBilled: f.overageBilled || false
           };
         });
+        state.jobs.forEach(j => { if (j.weight) recalcJobFees(j); });
         save();
         // Restore bin status from jobs
         state.bins.forEach(b => { b.status = 'yard'; b.jobId = null; b.jobName = null; });
@@ -399,7 +469,45 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         refreshClientDropdown();
         renderJobs();
         renderFleet();
+        renderCompleted();
+        if (!document.getElementById('tab-reports').classList.contains('hidden')) renderReports();
+        loadReceiptImages(receiptJobs);
+        backupLocalReceipts();
       }
+    }
+
+    async function loadReceiptImages(list) {
+      let changed = false;
+      for (const item of list) {
+        const url = await signedReceiptUrl(item.path);
+        const job = state.jobs.find(j => String(j.id) === String(item.id));
+        if (url && job && job.scaleReceiptPath === item.path && job.scaleReceipt !== url) { job.scaleReceipt = url; changed = true; }
+      }
+      if (changed) { renderJobs(); renderCompleted(); }
+    }
+
+    // Photos uploaded before this fix live only in this browser. Copy them to Supabase once.
+    let pendingReceiptBackups = [];
+    let receiptBackupRunning = false;
+    async function backupLocalReceipts() {
+      if (receiptBackupRunning || !pendingReceiptBackups.length) return;
+      receiptBackupRunning = true;
+      const todo = pendingReceiptBackups;
+      pendingReceiptBackups = [];
+      try {
+        for (const item of todo) {
+          const job = state.jobs.find(j => String(j.id) === String(item.id));
+          if (!job || job.scaleReceiptPath) continue;
+          try {
+            const path = await uploadReceiptBlob(item.id, dataUrlToBlob(item.dataUrl));
+            job.scaleReceiptPath = path;
+            const url = await signedReceiptUrl(path);
+            if (url) job.scaleReceipt = url;
+          } catch (e) { console.error('Scale receipt backup copy failed', e); }
+        }
+        renderJobs();
+        renderCompleted();
+      } finally { receiptBackupRunning = false; }
     }
 
     function renderAll() { updateClientSpend(); refreshClientDropdown(); renderFleet(); renderJobs(); renderCompleted(); renderCustomers(); renderQuotes(); renderMessages(); }
@@ -735,31 +843,60 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         input.value = '';
         return;
       }
+      let dataUrl;
       try {
-        const dataUrl = await compressImage(file, 1600, 0.7);
-        if (!feesStore[jobId]) feesStore[jobId] = {};
-        feesStore[jobId].scaleReceipt = dataUrl;
-        saveFees();
-        const job = state.jobs.find(j => String(j.id) === String(jobId));
-        if (job) job.scaleReceipt = dataUrl;
-        renderJobs();
-        renderCompleted();
+        dataUrl = await compressImage(file, 1600, 0.7);
       } catch (e) {
         console.error(e);
         alert('Could not process image. Try a different photo.');
+        return;
+      }
+      // Keep a backup copy in this browser
+      if (!feesStore[jobId]) feesStore[jobId] = {};
+      feesStore[jobId].scaleReceipt = dataUrl;
+      saveFees();
+      const job = state.jobs.find(j => String(j.id) === String(jobId));
+      const oldPath = job ? job.scaleReceiptPath : null;
+      if (job) job.scaleReceipt = dataUrl;
+      renderJobs();
+      renderCompleted();
+      try {
+        const path = await uploadReceiptBlob(jobId, dataUrlToBlob(dataUrl));
+        if (job) {
+          job.scaleReceiptPath = path;
+          const url = await signedReceiptUrl(path);
+          if (url) job.scaleReceipt = url;
+        }
+        if (oldPath && oldPath !== path) sb.storage.from(SCALE_BUCKET).remove([oldPath]).then(() => {}, () => {});
+        renderJobs();
+        renderCompleted();
+      } catch (e) {
+        console.error('Scale receipt upload failed', e);
+        alert('The photo could not be saved to the database, so it is only on this device for now. Check your connection and upload it again.');
       }
     }
 
-    function removeScaleReceipt(jobId) {
+    async function removeScaleReceipt(jobId) {
       if (!confirm('Remove the scale receipt photo?')) return;
       if (feesStore[jobId]) {
         delete feesStore[jobId].scaleReceipt;
         saveFees();
       }
       const job = state.jobs.find(j => String(j.id) === String(jobId));
-      if (job) job.scaleReceipt = null;
+      const path = job ? job.scaleReceiptPath : null;
+      if (job) { job.scaleReceipt = null; job.scaleReceiptPath = null; }
       renderJobs();
       renderCompleted();
+      if (path) {
+        try {
+          const { error } = await sb.from('Bookings').update({ ScaleReceiptPath: null }).eq('id', jobId);
+          if (error) throw error;
+          await sb.storage.from(SCALE_BUCKET).remove([path]);
+        } catch (e) {
+          console.error('Scale receipt remove failed', e);
+          alert('The photo could not be removed from the database. Check your connection and try again.');
+        }
+      }
     }
 
     function viewReceipt(jobId) {
@@ -1074,9 +1211,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     function updateClientSpend() {
       (state.customers || []).forEach(c => {
         const jobs = jobsForCustomer(c);
+        const countedJobs = jobs.filter(j => !isCancelledJob(j));
         c.jobCount = jobs.length;
         c.totalSpent = jobs.reduce((s, j) => s + (parseFloat(j.total) || 0), 0);
-        c.totalWeight = jobs.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
+        c.totalWeight = countedJobs.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
       });
     }
 
@@ -1153,6 +1291,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       
       Object.assign(job, f);
       saveFees();
+      if (field === 'weight') saveWeightToDb(jobId, f.weight || 0);
       updateClientSpend();
       renderJobs();
       renderCustomers();
@@ -1179,6 +1318,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         job.boardsFee = boardsFee;
         job.weight = parseInt(lbs); 
         job.feesTotal = total;
+        if (!feesStore[job.id]) feesStore[job.id] = {};
+        feesStore[job.id].weight = job.weight;
+        saveFees();
+        saveWeightToDb(job.id, job.weight || 0);
         save(); 
         renderJobs(); 
       }
@@ -1270,13 +1413,24 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       alert('Calendar file downloaded. Open it and import into Google Calendar (Settings → Import).');
     }
 
+    function isCancelledJob(j) {
+      return ['cancelled', 'canceled'].includes(String(j.status || '').trim().toLowerCase());
+    }
+
     function renderReports() {
       const totalJobs = state.jobs.length;
       const revenue = state.jobs.reduce((s,j) => s + (j.total||0), 0);
       const openBalances = state.customers.reduce((s,c) => s + (c.balance||0), 0);
       const openQuotes = state.quotes.filter(q => q.status === 'Sent' || q.status === 'Followed Up').length;
-      const totalWeightLbs = state.jobs.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
+      const weighedJobs = state.jobs.filter(j => !isCancelledJob(j));
+      const totalWeightLbs = weighedJobs.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
       const totalWeightTons = (totalWeightLbs / 2000).toFixed(2);
+      const nowD = new Date();
+      const thisMonth = nowD.getFullYear() + '-' + String(nowD.getMonth() + 1).padStart(2, '0');
+      const monthJobs = weighedJobs.filter(j => String(j.pickupDate || j.date || '').slice(0, 7) === thisMonth);
+      const monthWeightLbs = monthJobs.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
+      const monthWeightTons = (monthWeightLbs / 2000).toFixed(2);
+      const weighedCount = weighedJobs.filter(j => (parseInt(j.weight) || 0) > 0).length;
       document.getElementById('reports-content').innerHTML = `
         <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-center">
           <div class="text-2xl font-black text-[#A3C78C]">${totalJobs}</div>
@@ -1305,7 +1459,13 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-center">
           <div class="text-2xl font-black text-[#A3C78C]">${totalWeightTons}</div>
           <div class="text-xs text-stone-400">Total Weight Dumped (tons)</div>
-          <div class="text-xs text-stone-500 mt-1">${totalWeightLbs.toLocaleString()} lbs</div>
+          <div class="text-xs text-stone-500 mt-1">${totalWeightLbs.toLocaleString()} lbs • ${weighedCount} job${weighedCount === 1 ? '' : 's'} weighed</div>
+          <div class="text-xs text-stone-500">Excludes cancelled jobs</div>
+        </div>
+        <div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-center">
+          <div class="text-2xl font-black text-[#A3C78C]">${monthWeightTons}</div>
+          <div class="text-xs text-stone-400">Weight Dumped This Month (tons)</div>
+          <div class="text-xs text-stone-500 mt-1">${monthWeightLbs.toLocaleString()} lbs</div>
         </div>
       `;
     }
