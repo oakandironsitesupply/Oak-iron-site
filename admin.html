@@ -4652,7 +4652,9 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     // Change this rate here if the landfill price changes.
     const LANDFILL_COST_PER_TON = 59.50;
     const TT_PEOPLE = ['Keith', 'Haylie'];
-    const TT_TASKS = ['Delivery', 'Pickup', 'Swap', 'Other'];
+    const TT_TASKS = ['Delivery', 'Pickup', 'Swap', 'Dump', 'Other'];
+    const TT_KIND_TASKS = { dumpster: TT_TASKS, junk: ['Loading', 'Dump', 'Other'] };
+    const ttTasksFor = k => TT_KIND_TASKS[k] || null;
     const TT_CATEGORIES = ['Truck maintenance', 'Bin repair', 'Quotes/estimates', 'Admin/paperwork', 'Marketing', 'Other'];
     const TT_WORK = { dumpster: 'Dumpster', junk: 'Junk Removal', firewood: 'Firewood', other: 'Other Work' };
     const TT_INPUT = 'w-full min-w-0 px-2 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm';
@@ -4786,8 +4788,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const person = ttDefaultPerson();
       const runningHere = entries.filter(e => e.running);
       const key = ttKey(kind, ref);
-      const task = kind === 'dumpster'
-        ? '<label class="text-xs text-stone-400">Task<select data-tt-task class="' + TT_INPUT + ' mt-1">' + TT_TASKS.map(t => '<option>' + t + '</option>').join('') + '</select></label>'
+      const task = ttTasksFor(kind)
+        ? '<label class="text-xs text-stone-400">Task<select data-tt-task class="' + TT_INPUT + ' mt-1">' + ttTasksFor(kind).map(t => '<option>' + t + '</option>').join('') + '</select></label>'
         : '';
       const who = '<label class="text-xs text-stone-400">Who<select data-tt-person class="' + TT_INPUT + ' mt-1">' + TT_PEOPLE.map(p => '<option' + (p === person ? ' selected' : '') + '>' + p + '</option>').join('') + '</select></label>';
       const timers = TT_PEOPLE.map(p => {
@@ -4848,8 +4850,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const end = entry && entry.ended_at ? ttLocalTime(entry.ended_at) : '';
       const mode = start && end ? 'range' : 'duration';
       const id = 'ttf-' + (++ttFormSeq);
-      const task = kind === 'dumpster'
-        ? '<label class="text-xs text-stone-400">Task<select data-f="task" class="' + TT_INPUT + ' mt-1">' + TT_TASKS.map(t => '<option' + ((e.task_type || 'Delivery') === t ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>'
+      const task = ttTasksFor(kind)
+        ? '<label class="text-xs text-stone-400">Task<select data-f="task" class="' + TT_INPUT + ' mt-1">' + ttTasksFor(kind).map(t => '<option' + ((e.task_type || ttTasksFor(kind)[0]) === t ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>'
         : '';
       const cat = kind === 'other'
         ? '<label class="text-xs text-stone-400">Category<select data-f="category" class="' + TT_INPUT + ' mt-1">' + TT_CATEGORIES.map(t => '<option' + ((e.category || 'Other') === t ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>'
@@ -4895,7 +4897,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       if (!TT_PEOPLE.includes(person)) throw new Error('Choose Keith or Haylie.');
       const notes = ttField(form, 'notes').trim();
       const kind = form.dataset.ttKind;
-      const task = kind === 'dumpster' ? (ttField(form, 'task') || 'Other') : null;
+      const task = ttTasksFor(kind) ? (ttField(form, 'task') || 'Other') : null;
       const category = kind === 'other' ? (ttField(form, 'category') || 'Other') : null;
       let minutes = 0, started = null, ended = null;
       if (ttMode(form) === 'range') {
@@ -4983,7 +4985,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           work_type: TT_WORK[kind],
           job_kind: kind === 'other' ? null : kind,
           job_ref: kind === 'other' ? null : String(ref),
-          task_type: kind === 'dumpster' ? (task || 'Delivery') : null,
+          task_type: ttTasksFor(kind) ? (task || ttTasksFor(kind)[0]) : null,
           category: kind === 'other' ? (task || 'Other') : null,
           notes: ''
         };
@@ -5288,7 +5290,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         const ref = t.getAttribute('data-tt-ref');
         const person = t.getAttribute('data-tt-who');
         let task = '';
-        if (kind === 'dumpster' && panel) task = (panel.querySelector('[data-tt-task]') || {}).value || 'Delivery';
+        if (ttTasksFor(kind) && panel) task = (panel.querySelector('[data-tt-task]') || {}).value || ttTasksFor(kind)[0];
         if (kind === 'other') task = (document.getElementById('tt-other-category') || {}).value || 'Other';
         await ttStart(kind, ref, person, task);
         return;
