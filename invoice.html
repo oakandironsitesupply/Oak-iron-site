@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Invoice — Oak &amp; Iron Site &amp; Supply</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @media print { .no-print { display: none !important; } body { background: #fff !important; } }
+  </style>
+</head>
+<body class="bg-stone-100 text-stone-900 min-h-screen p-4">
+  <div id="root" class="max-w-2xl mx-auto">
+    <div class="bg-white rounded-xl shadow p-6 text-center text-stone-500 text-sm">Loading invoice...</div>
+  </div>
+  <script>
+    const SUPABASE_URL = 'https://ribqztgrxvnjsehchjph.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_pLFT-wV3uKWNDquv-hb0jQ_u1V6RN8c';
+    const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    const money = v => { const n = Number(v) || 0; return (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+    const dt = v => { const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? Number(m[2]) + '/' + Number(m[3]) + '/' + m[1] : String(v || ''); };
+
+    (async () => {
+      const root = document.getElementById('root');
+      const token = new URLSearchParams(location.search).get('t') || '';
+      if (!token || token.length < 16) {
+        root.innerHTML = '<div class="bg-white rounded-xl shadow p-6 text-center text-stone-600 text-sm">Invalid invoice link. Please contact Oak &amp; Iron Site &amp; Supply at (330) 333-5414.</div>';
+        return;
+      }
+      const { data: inv, error } = await sb.rpc('oak_public_invoice', { p_token: token });
+      if (error || !inv) {
+        root.innerHTML = '<div class="bg-white rounded-xl shadow p-6 text-center text-stone-600 text-sm">Invoice not found. Please contact Oak &amp; Iron Site &amp; Supply at (330) 333-5414.</div>';
+        return;
+      }
+      const items = Array.isArray(inv.line_items) ? inv.line_items : [];
+      const balance = Math.max(0, Math.round(((Number(inv.total) || 0) - (Number(inv.amount_paid) || 0)) * 100) / 100);
+      document.title = 'Invoice #' + inv.invoice_number + ' — Oak & Iron Site & Supply';
+      root.innerHTML =
+        '<div class="flex justify-end gap-2 mb-3 no-print">' +
+          (inv.pay_url && balance > 0 ? '<a href="' + esc(inv.pay_url) + '" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-lg bg-[#4A633C] text-white text-sm font-bold">Pay Online</a>' : '') +
+          '<button type="button" onclick="window.print()" class="px-4 py-2 rounded-lg bg-white border border-stone-300 text-sm font-semibold">Print / Save PDF</button>' +
+        '</div>' +
+        '<div class="bg-white rounded-xl shadow p-6 space-y-5 text-sm">' +
+          '<div class="flex justify-between items-start gap-4 border-b border-stone-200 pb-4">' +
+            '<div class="flex items-start gap-3">' +
+              '<img src="logo.png" alt="Oak & Iron" class="h-16 w-auto object-contain" />' +
+              '<div><div class="font-black text-base">Oak &amp; Iron Site &amp; Supply LLC</div>' +
+              '<div class="text-xs text-stone-600">618 Hallock Young Road, Mineral Ridge, OH 44440</div>' +
+              '<div class="text-xs text-stone-600">(330) 333-5414 • oakandironsitesupply@gmail.com</div>' +
+              '<div class="text-xs text-stone-600">oakandironsitesupply.com</div></div>' +
+            '</div>' +
+            '<div class="text-right shrink-0"><div class="text-xs uppercase text-stone-500">Invoice</div>' +
+            '<div class="text-2xl font-black">#' + esc(inv.invoice_number) + '</div>' +
+            '<div class="text-xs font-bold ' + (inv.status === 'Paid' ? 'text-green-700' : 'text-stone-700') + '">' + esc(inv.status) + '</div></div>' +
+          '</div>' +
+          '<div class="grid grid-cols-2 gap-4 text-xs">' +
+            '<div><div class="uppercase text-stone-500 font-bold">Bill To</div>' +
+            '<div class="font-bold text-sm">' + esc(inv.customer_name) + '</div>' +
+            (inv.customer_address ? '<div>' + esc(inv.customer_address) + '</div>' : '') + '</div>' +
+            '<div class="text-right"><div><span class="text-stone-500">Issue Date:</span> <b>' + dt(inv.issue_date) + '</b></div>' +
+            (inv.due_date ? '<div><span class="text-stone-500">Due Date:</span> <b>' + dt(inv.due_date) + '</b></div>' : '') +
+            (inv.paid_date ? '<div><span class="text-stone-500">Paid Date:</span> <b>' + dt(inv.paid_date) + '</b></div>' : '') + '</div>' +
+          '</div>' +
+          '<table class="w-full text-xs border-collapse"><thead><tr class="border-b border-stone-300 text-stone-500 text-left">' +
+            '<th class="py-2">Description</th><th class="py-2 text-right">Qty</th><th class="py-2 text-right">Rate</th><th class="py-2 text-right">Amount</th>' +
+          '</tr></thead><tbody>' +
+          items.map(it => '<tr class="border-b border-stone-100"><td class="py-2 pr-2">' + esc(it.description) + '</td><td class="py-2 text-right">' + esc(it.qty) + '</td><td class="py-2 text-right">' + money(it.rate) + '</td><td class="py-2 text-right font-semibold">' + money(it.amount) + '</td></tr>').join('') +
+          '</tbody></table>' +
+          '<div class="flex justify-end"><div class="w-60 space-y-1 text-xs">' +
+            '<div class="flex justify-between"><span>Subtotal</span><span>' + money(inv.subtotal) + '</span></div>' +
+            (Number(inv.tax_amount) > 0 ? '<div class="flex justify-between"><span>Tax</span><span>' + money(inv.tax_amount) + '</span></div>' : '') +
+            '<div class="flex justify-between font-black text-base border-t border-stone-300 pt-1"><span>Total</span><span>' + money(inv.total) + '</span></div>' +
+            (Number(inv.amount_paid) > 0 ? '<div class="flex justify-between text-green-700"><span>Paid</span><span>-' + money(inv.amount_paid) + '</span></div>' : '') +
+            '<div class="flex justify-between font-bold text-sm"><span>Balance Due</span><span>' + money(balance) + '</span></div>' +
+          '</div></div>' +
+          (inv.notes ? '<div class="pt-3 border-t border-stone-200 text-xs text-stone-600 whitespace-pre-wrap">' + esc(inv.notes) + '</div>' : '') +
+          '<div class="text-center text-xs text-stone-500 pt-2">Thank you for choosing Oak &amp; Iron Site &amp; Supply!</div>' +
+        '</div>';
+    })();
+  </script>
+</body>
+</html>

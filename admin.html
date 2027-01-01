@@ -466,7 +466,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     function checkPw() {}
 
     function switchTab(t) {
-      ['fleet','jobs','junk','customers','firewood','quotes','messages','reports','completed'].forEach(id => {
+      ['today','fleet','jobs','junk','customers','firewood','quotes','messages','reports','completed','hours','calendar','invoices','expenses'].forEach(id => {
         document.getElementById('tab-'+id).classList.add('hidden');
       });
       document.getElementById('tab-'+t).classList.remove('hidden');
@@ -3897,7 +3897,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       body.value = template === 'custom' ? 'Hi ' + (r.name || 'there') + ', this is Keith from Oak & Iron about your firewood request.' : gvCompose(template, r);
       gvGenerated = body.value;
       document.getElementById('msg-phone').value = gvNormalizePhone(r.phone) || r.phone || '';
-      ['fleet','jobs','junk','customers','firewood','quotes','messages','reports','completed'].forEach(id => {
+      ['today','fleet','jobs','junk','customers','firewood','quotes','messages','reports','completed','hours','calendar','invoices','expenses'].forEach(id => {
         document.getElementById('tab-'+id).classList.toggle('hidden', id !== 'messages');
       });
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('tab-active', b.getAttribute('onclick') === "switchTab('messages')"));
@@ -4646,6 +4646,2359 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
 
     crmSetup('add');
     crmSetup('junk');
+
+
+    // ===== Time tracking (v19) =====
+    // Change this rate here if the landfill price changes.
+    const LANDFILL_COST_PER_TON = 59.50;
+    const TT_PEOPLE = ['Keith', 'Haylie'];
+    const TT_TASKS = ['Delivery', 'Pickup', 'Swap', 'Other'];
+    const TT_CATEGORIES = ['Truck maintenance', 'Bin repair', 'Quotes/estimates', 'Admin/paperwork', 'Marketing', 'Other'];
+    const TT_WORK = { dumpster: 'Dumpster', junk: 'Junk Removal', firewood: 'Firewood', other: 'Other Work' };
+    const TT_INPUT = 'w-full min-w-0 px-2 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm';
+    let ttEntries = [];
+    let ttReady = false;
+    let ttError = '';
+    let ttLoading = null;
+    let ttBusy = false;
+    let ttSignedEmail = '';
+    let ttTimer = null;
+    let ttFilters = { person: '', month: '', category: '' };
+    let ttLastEdit = { junk: null, firewood: null };
+    let ttFormSeq = 0;
+
+    function ttEsc(v) {
+      return String(v ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    }
+    function ttNum(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; }
+    function ttToday() {
+      const d = new Date();
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function ttLocalDate(iso) {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return ttToday();
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function ttLocalTime(iso) {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    }
+    function ttDateText(v) {
+      const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+      return m ? Number(m[2]) + '/' + Number(m[3]) + '/' + m[1] : String(v || '');
+    }
+    function ttHours(minutes) {
+      const m = Math.max(0, ttNum(minutes));
+      const h = Math.floor(m / 60);
+      const rest = Math.round(m - h * 60);
+      if (rest === 60) return (h + 1) + 'h 0m';
+      return h + 'h ' + rest + 'm';
+    }
+    function ttClock(ms) {
+      const s = Math.max(0, Math.floor(ms / 1000));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const sec = s % 60;
+      return h + ':' + String(m).padStart(2, '0') + ':' + String(sec).padStart(2, '0');
+    }
+    function ttMinutesOf(e) {
+      if (!e) return 0;
+      if (e.running && e.started_at) return Math.max(0, (Date.now() - new Date(e.started_at).getTime()) / 60000);
+      return Math.max(0, ttNum(e.minutes));
+    }
+    function ttMoney(v) {
+      const n = ttNum(v);
+      const sign = n < 0 ? '-' : '';
+      return sign + '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function ttRate(amount, minutes) {
+      if (!(minutes > 0)) return '—';
+      return ttMoney(amount / (minutes / 60)) + '/hr';
+    }
+    function ttDefaultPerson() {
+      return /haylie/i.test(ttSignedEmail || '') ? 'Haylie' : 'Keith';
+    }
+    function ttSignedIn() {
+      const view = document.getElementById('admin-view');
+      return !!(view && !view.classList.contains('hidden') && sb);
+    }
+    function ttKey(kind, ref) { return kind + ':' + String(ref ?? ''); }
+    function ttJobEntries(kind, ref) {
+      return ttEntries.filter(e => e.job_kind === kind && String(e.job_ref) === String(ref));
+    }
+    function ttRunningFor(person) {
+      return ttEntries.find(e => e.running && e.person === person) || null;
+    }
+    function ttTargetLabel(e) {
+      if (!e) return '';
+      if (e.work_type === 'Other Work' || !e.job_kind) return 'Other Work • ' + (e.category || 'Other');
+      if (e.job_kind === 'dumpster') {
+        const j = (state.jobs || []).find(x => String(x.id) === String(e.job_ref));
+        return 'Dumpster • ' + (j ? (j.name || 'Job') : 'Job ' + e.job_ref) + (e.task_type ? ' • ' + e.task_type : '');
+      }
+      if (e.job_kind === 'junk') {
+        const j = (typeof junkJobs !== 'undefined' ? junkJobs : []).find(x => String(x.id) === String(e.job_ref));
+        return 'Junk Removal • ' + (j ? junkName(j) : 'Job');
+      }
+      const s = (typeof oakFwSales === 'function' ? oakFwSales() : []).find(x => String(x.id) === String(e.job_ref));
+      return 'Firewood • ' + (s ? (s.customer_name || 'Sale') : 'Sale');
+    }
+    function ttToast(msg, bad) {
+      if (typeof gvToast === 'function') gvToast(msg, bad);
+      else if (bad) alert(msg);
+    }
+
+    async function ttLoad() {
+      if (!ttSignedIn()) return;
+      if (ttLoading) return ttLoading;
+      ttLoading = (async () => {
+        try {
+          const all = [];
+          for (let offset = 0; ; offset += 1000) {
+            const { data, error } = await sb.from('oak_time_entries').select('*')
+              .order('entry_date', { ascending: false }).order('created_at', { ascending: false }).order('id', { ascending: true })
+              .range(offset, offset + 999);
+            if (error) throw error;
+            all.push(...(data || []));
+            if (!data || data.length < 1000) break;
+          }
+          ttEntries = all;
+          ttReady = true;
+          ttError = '';
+        } catch (e) {
+          console.error('Load time entries failed', e);
+          ttReady = false;
+          ttError = 'Time entries could not be loaded: ' + (e.message || e);
+        } finally {
+          ttLoading = null;
+        }
+        ttRenderAll();
+      })();
+      return ttLoading;
+    }
+
+    function ttPanelHtml(kind, ref, opts) {
+      opts = opts || {};
+      const entries = kind === 'other' ? [] : ttJobEntries(kind, ref);
+      const total = entries.reduce((s, e) => s + ttMinutesOf(e), 0);
+      const person = ttDefaultPerson();
+      const runningHere = entries.filter(e => e.running);
+      const key = ttKey(kind, ref);
+      const task = kind === 'dumpster'
+        ? '<label class="text-xs text-stone-400">Task<select data-tt-task class="' + TT_INPUT + ' mt-1">' + TT_TASKS.map(t => '<option>' + t + '</option>').join('') + '</select></label>'
+        : '';
+      const who = '<label class="text-xs text-stone-400">Who<select data-tt-person class="' + TT_INPUT + ' mt-1">' + TT_PEOPLE.map(p => '<option' + (p === person ? ' selected' : '') + '>' + p + '</option>').join('') + '</select></label>';
+      const timers = TT_PEOPLE.map(p => {
+        const run = ttRunningFor(p);
+        const here = run && run.job_kind === kind && String(run.job_ref) === String(ref);
+        const elsewhere = run && !here;
+        return '<div class="flex flex-wrap items-center gap-2" data-tt-timer-row="' + p + '">' +
+          '<span class="text-xs font-bold w-14">' + p + '</span>' +
+          (here
+            ? '<button type="button" data-tt-stop="' + ttEsc(run.id) + '" class="px-3 py-1 rounded bg-red-800 text-white text-xs font-bold">Stop</button>' +
+              '<span class="text-sm font-bold text-[#A3C78C]" data-tt-elapsed="' + ttEsc(run.started_at) + '">' + ttClock(Date.now() - new Date(run.started_at).getTime()) + '</span>'
+            : '<button type="button" data-tt-start data-tt-kind="' + kind + '" data-tt-ref="' + ttEsc(ref) + '" data-tt-who="' + p + '" class="px-3 py-1 rounded bg-[#4A633C] text-white text-xs font-bold"' + (elsewhere ? ' title="Stops the timer already running for ' + p + '"' : '') + '>Start</button>') +
+          (elsewhere ? '<span class="text-xs text-yellow-300">Running: ' + ttEsc(ttTargetLabel(run)) + '</span>' : '') +
+        '</div>';
+      }).join('');
+      const list = entries.length ? entries.map(e => ttEntryRow(e)).join('') : '<div class="text-xs text-stone-500">No time logged yet.</div>';
+      return '<div class="mt-2 pt-2 border-t border-[#3B5030] space-y-2" data-tt-panel="' + ttEsc(key) + '" data-tt-kind="' + kind + '" data-tt-ref="' + ttEsc(ref) + '">' +
+        '<div class="flex justify-between items-center gap-2 flex-wrap"><div class="text-xs font-bold text-[#A3C78C]">Time worked</div>' +
+        '<div class="text-xs text-stone-300" data-tt-total>Total: <b>' + ttHours(total) + '</b>' + (runningHere.length ? ' <span class="text-yellow-300">(timer running)</span>' : '') + '</div></div>' +
+        (ttError ? '<div class="text-xs text-red-400">' + ttEsc(ttError) + '</div>' : '') +
+        '<div class="grid grid-cols-2 gap-2">' + task + who + '</div>' +
+        '<div class="space-y-1">' + timers + '</div>' +
+        '<button type="button" data-tt-add class="px-3 py-1 rounded border border-[#3B5030] text-xs">Add time</button>' +
+        '<div data-tt-form-host></div>' +
+        (opts.compact ? '' : '<div class="space-y-1" data-tt-list>' + list + '</div>') +
+      '</div>';
+    }
+
+    function ttEntryRow(e) {
+      const when = e.started_at && e.ended_at ? ttLocalTime(e.started_at) + '–' + ttLocalTime(e.ended_at) : '';
+      const detail = [
+        ttDateText(e.entry_date),
+        e.person,
+        e.running ? 'Running' : ttHours(e.minutes),
+        e.task_type || '',
+        e.category || '',
+        when
+      ].filter(Boolean).join(' • ');
+      return '<div class="bg-[#0F1410] p-2 rounded text-xs space-y-1" data-tt-entry="' + ttEsc(e.id) + '">' +
+        '<div class="flex justify-between gap-2"><div style="overflow-wrap:anywhere">' + ttEsc(detail) +
+        (e.notes ? '<div class="text-stone-400 whitespace-pre-wrap">' + ttEsc(e.notes) + '</div>' : '') + '</div>' +
+        '<div class="flex gap-2 shrink-0">' +
+          (e.running ? '' : '<button type="button" data-tt-edit="' + ttEsc(e.id) + '" class="underline text-[#A3C78C]">Edit</button>') +
+          '<button type="button" data-tt-delete="' + ttEsc(e.id) + '" class="underline text-red-300">Delete</button>' +
+        '</div></div>' +
+        (e.running ? '<div class="text-[#A3C78C]" data-tt-elapsed="' + ttEsc(e.started_at) + '">' + ttClock(Date.now() - new Date(e.started_at).getTime()) + '</div>' : '') +
+      '</div>';
+    }
+
+    function ttFormHtml(kind, ref, entry) {
+      const e = entry || {};
+      const person = e.person || ttDefaultPerson();
+      const date = e.entry_date || ttToday();
+      const mins = entry && !entry.running ? ttNum(entry.minutes) : 0;
+      const hours = entry ? Math.floor(mins / 60) : '';
+      const minutes = entry ? Math.round(mins - Math.floor(mins / 60) * 60) : '';
+      const start = entry && entry.started_at ? ttLocalTime(entry.started_at) : '';
+      const end = entry && entry.ended_at ? ttLocalTime(entry.ended_at) : '';
+      const mode = start && end ? 'range' : 'duration';
+      const id = 'ttf-' + (++ttFormSeq);
+      const task = kind === 'dumpster'
+        ? '<label class="text-xs text-stone-400">Task<select data-f="task" class="' + TT_INPUT + ' mt-1">' + TT_TASKS.map(t => '<option' + ((e.task_type || 'Delivery') === t ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>'
+        : '';
+      const cat = kind === 'other'
+        ? '<label class="text-xs text-stone-400">Category<select data-f="category" class="' + TT_INPUT + ' mt-1">' + TT_CATEGORIES.map(t => '<option' + ((e.category || 'Other') === t ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>'
+        : '';
+      return '<div class="bg-[#0F1410] p-3 rounded border border-[#3B5030] space-y-2" data-tt-form data-tt-kind="' + kind + '" data-tt-ref="' + ttEsc(ref ?? '') + '" data-tt-id="' + ttEsc(e.id || '') + '" id="' + id + '">' +
+        '<div class="text-xs font-bold">' + (entry ? 'Edit time' : 'Add time') + '</div>' +
+        '<div class="grid grid-cols-2 gap-2">' +
+          '<label class="text-xs text-stone-400">Date<input data-f="date" type="date" value="' + ttEsc(date) + '" class="' + TT_INPUT + ' mt-1" /></label>' +
+          '<label class="text-xs text-stone-400">Who<select data-f="person" class="' + TT_INPUT + ' mt-1">' + TT_PEOPLE.map(p => '<option' + (p === person ? ' selected' : '') + '>' + p + '</option>').join('') + '</select></label>' +
+          task + cat +
+        '</div>' +
+        '<div class="flex gap-3 text-xs">' +
+          '<label class="flex items-center gap-1"><input type="radio" name="' + id + '-mode" data-f="mode" value="duration"' + (mode === 'duration' ? ' checked' : '') + ' /> Hours + minutes</label>' +
+          '<label class="flex items-center gap-1"><input type="radio" name="' + id + '-mode" data-f="mode" value="range"' + (mode === 'range' ? ' checked' : '') + ' /> Start + end time</label>' +
+        '</div>' +
+        '<div class="grid grid-cols-2 gap-2" data-tt-duration' + (mode === 'range' ? ' hidden' : '') + '>' +
+          '<label class="text-xs text-stone-400">Hours<input data-f="hours" type="number" min="0" step="1" inputmode="numeric" value="' + hours + '" class="' + TT_INPUT + ' mt-1" /></label>' +
+          '<label class="text-xs text-stone-400">Minutes<input data-f="minutes" type="number" min="0" max="59" step="1" inputmode="numeric" value="' + minutes + '" class="' + TT_INPUT + ' mt-1" /></label>' +
+        '</div>' +
+        '<div class="grid grid-cols-2 gap-2" data-tt-range' + (mode === 'duration' ? ' hidden' : '') + '>' +
+          '<label class="text-xs text-stone-400">Start<input data-f="start" type="time" value="' + ttEsc(start) + '" class="' + TT_INPUT + ' mt-1" /></label>' +
+          '<label class="text-xs text-stone-400">End<input data-f="end" type="time" value="' + ttEsc(end) + '" class="' + TT_INPUT + ' mt-1" /></label>' +
+        '</div>' +
+        '<label class="text-xs text-stone-400 block">Notes<textarea data-f="notes" rows="2" class="' + TT_INPUT + ' mt-1">' + ttEsc(e.notes || '') + '</textarea></label>' +
+        '<p data-tt-form-error class="hidden text-xs text-red-400"></p>' +
+        '<div class="flex gap-2"><button type="button" data-tt-save class="px-3 py-1 rounded bg-[#4A633C] text-white text-xs font-bold">Save time</button>' +
+        '<button type="button" data-tt-cancel class="px-3 py-1 rounded border border-[#3B5030] text-xs">Cancel</button></div>' +
+      '</div>';
+    }
+
+    function ttField(form, name) {
+      const el = form.querySelector('[data-f="' + name + '"]');
+      return el ? el.value : '';
+    }
+    function ttMode(form) {
+      const checked = form.querySelector('[data-f="mode"]:checked');
+      return checked ? checked.value : 'duration';
+    }
+    function ttParseForm(form) {
+      const date = ttField(form, 'date');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Enter the date.');
+      const person = ttField(form, 'person');
+      if (!TT_PEOPLE.includes(person)) throw new Error('Choose Keith or Haylie.');
+      const notes = ttField(form, 'notes').trim();
+      const kind = form.dataset.ttKind;
+      const task = kind === 'dumpster' ? (ttField(form, 'task') || 'Other') : null;
+      const category = kind === 'other' ? (ttField(form, 'category') || 'Other') : null;
+      let minutes = 0, started = null, ended = null;
+      if (ttMode(form) === 'range') {
+        const start = ttField(form, 'start');
+        const end = ttField(form, 'end');
+        if (!/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(end)) throw new Error('Enter a start time and an end time.');
+        const s = new Date(date + 'T' + start + ':00');
+        let e = new Date(date + 'T' + end + ':00');
+        if (e <= s) e = new Date(e.getTime() + 24 * 3600 * 1000);
+        minutes = Math.round((e - s) / 60000);
+        started = s.toISOString();
+        ended = e.toISOString();
+      } else {
+        const hRaw = ttField(form, 'hours').trim();
+        const mRaw = ttField(form, 'minutes').trim();
+        const h = hRaw === '' ? 0 : Number(hRaw);
+        const m = mRaw === '' ? 0 : Number(mRaw);
+        if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || m < 0) throw new Error('Enter hours and minutes.');
+        minutes = Math.round(h * 60 + m);
+      }
+      if (!(minutes > 0)) throw new Error('Enter more than 0 minutes.');
+      if (minutes > 24 * 60) throw new Error('One entry can be at most 24 hours.');
+      return { entry_date: date, person, notes, task_type: task, category, minutes, started_at: started, ended_at: ended };
+    }
+
+    async function ttSaveManual(form) {
+      if (ttBusy) return;
+      const errEl = form.querySelector('[data-tt-form-error]');
+      const show = msg => { errEl.textContent = msg; errEl.classList.remove('hidden'); };
+      let parsed;
+      try { parsed = ttParseForm(form); }
+      catch (e) { show(e.message); return; }
+      const kind = form.dataset.ttKind;
+      const ref = form.dataset.ttRef;
+      const id = form.dataset.ttId;
+      ttBusy = true;
+      try {
+        if (id) {
+          const { data, error } = await sb.from('oak_time_entries').update(Object.assign({}, parsed, { updated_at: new Date().toISOString() })).eq('id', id).select();
+          if (error) throw error;
+          if (!data || !data.length) throw new Error('The time entry was not saved.');
+        } else {
+          const row = Object.assign({}, parsed, {
+            running: false,
+            work_type: TT_WORK[kind],
+            job_kind: kind === 'other' ? null : kind,
+            job_ref: kind === 'other' ? null : String(ref)
+          });
+          const { data, error } = await sb.from('oak_time_entries').insert([row]).select();
+          if (error) throw error;
+          if (!data || !data.length) throw new Error('The time entry was not saved.');
+        }
+        form.remove();
+        await ttLoad();
+        ttToast('Time saved');
+      } catch (e) {
+        console.error(e);
+        show('Could not save time: ' + (e.message || e));
+      } finally { ttBusy = false; }
+    }
+
+    async function ttStart(kind, ref, person, task) {
+      if (ttBusy) return;
+      if (!TT_PEOPLE.includes(person)) person = ttDefaultPerson();
+      ttBusy = true;
+      try {
+        await ttLoad();
+        const existing = ttRunningFor(person);
+        if (existing) {
+          const same = kind === 'other'
+            ? existing.work_type === 'Other Work'
+            : existing.job_kind === kind && String(existing.job_ref) === String(ref);
+          if (same) { ttToast(person + ' already has this timer running.'); return; }
+          if (!confirm(person + ' already has a timer running for ' + ttTargetLabel(existing) + '. Stop it and start this one?')) return;
+          await ttStop(existing.id, true);
+        }
+        const now = new Date();
+        const row = {
+          entry_date: ttLocalDate(now.toISOString()),
+          started_at: now.toISOString(),
+          ended_at: null,
+          minutes: 0,
+          running: true,
+          person,
+          work_type: TT_WORK[kind],
+          job_kind: kind === 'other' ? null : kind,
+          job_ref: kind === 'other' ? null : String(ref),
+          task_type: kind === 'dumpster' ? (task || 'Delivery') : null,
+          category: kind === 'other' ? (task || 'Other') : null,
+          notes: ''
+        };
+        const { data, error } = await sb.from('oak_time_entries').insert([row]).select();
+        if (error) {
+          if (String(error.code) === '23505') throw new Error(person + ' already has a timer running. Refresh and try again.');
+          throw error;
+        }
+        if (!data || !data.length) throw new Error('The timer was not started.');
+        await ttLoad();
+      } catch (e) {
+        console.error(e);
+        alert('Could not start the timer: ' + (e.message || e));
+      } finally { ttBusy = false; }
+    }
+
+    async function ttStop(id, quiet) {
+      const entry = ttEntries.find(e => String(e.id) === String(id));
+      const started = entry && entry.started_at ? new Date(entry.started_at).getTime() : Date.now();
+      const ended = new Date();
+      const minutes = Math.max(1, Math.round((ended.getTime() - started) / 60000));
+      const { data, error } = await sb.from('oak_time_entries').update({
+        running: false,
+        ended_at: ended.toISOString(),
+        minutes,
+        updated_at: ended.toISOString()
+      }).eq('id', id).eq('running', true).select();
+      if (error) throw error;
+      if (!quiet) {
+        if (!data || !data.length) ttToast('That timer was already stopped.');
+        await ttLoad();
+      }
+    }
+
+    async function ttDelete(id) {
+      if (!confirm('Delete this time entry?')) return;
+      const { data, error } = await sb.from('oak_time_entries').delete().eq('id', id).select();
+      if (error) { alert('Could not delete time: ' + (error.message || error)); return; }
+      if (!data || !data.length) { alert('The time entry was not deleted.'); return; }
+      await ttLoad();
+    }
+
+    function ttEnsureTab() {
+      if (document.getElementById('tab-hours')) return;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]';
+      btn.textContent = 'Hours';
+      btn.setAttribute('onclick', "switchTab('hours')");
+      const reports = document.querySelector('.tab-btn[onclick="switchTab(\'reports\')"]');
+      if (reports) reports.parentElement.insertBefore(btn, reports);
+      const tab = document.createElement('div');
+      tab.id = 'tab-hours';
+      tab.className = 'hidden space-y-4';
+      tab.innerHTML = '<h2 class="font-black text-lg">Hours</h2><div id="tt-hours-body" class="space-y-4"></div>';
+      const reportsTab = document.getElementById('tab-reports');
+      reportsTab.parentElement.insertBefore(tab, reportsTab);
+    }
+
+    function ttRenderHours() {
+      const host = document.getElementById('tt-hours-body');
+      if (!host) return;
+      const active = document.activeElement;
+      if (active && host.contains(active) && active.closest('[data-tt-form]')) return;
+      const person = ttDefaultPerson();
+      const running = ttEntries.filter(e => e.running);
+      const months = Array.from(new Set(ttEntries.map(e => String(e.entry_date || '').slice(0, 7)).filter(Boolean))).sort().reverse();
+      const cats = TT_CATEGORIES.concat(TT_TASKS.map(t => 'Dumpster: ' + t)).concat(['Junk Removal', 'Firewood']);
+      const filtered = ttEntries.filter(e => {
+        if (ttFilters.person && e.person !== ttFilters.person) return false;
+        if (ttFilters.month && String(e.entry_date || '').slice(0, 7) !== ttFilters.month) return false;
+        if (ttFilters.category) {
+          if (ttFilters.category.startsWith('Dumpster: ')) return e.work_type === 'Dumpster' && e.task_type === ttFilters.category.slice(10);
+          if (ttFilters.category === 'Junk Removal' || ttFilters.category === 'Firewood') return e.work_type === ttFilters.category;
+          return e.work_type === 'Other Work' && (e.category || 'Other') === ttFilters.category;
+        }
+        return true;
+      });
+      const total = filtered.reduce((s, e) => s + ttMinutesOf(e), 0);
+      const opt = (v, label, cur) => '<option value="' + ttEsc(v) + '"' + (cur === v ? ' selected' : '') + '>' + ttEsc(label) + '</option>';
+      host.innerHTML =
+        '<div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-2" data-tt-running-box>' +
+          '<div class="font-bold text-sm">Running timers</div>' +
+          (running.length ? running.map(e =>
+            '<div class="flex flex-wrap items-center justify-between gap-2 text-sm bg-[#0F1410] p-2 rounded">' +
+              '<div>' + ttEsc(e.person) + ' • ' + ttEsc(ttTargetLabel(e)) + '</div>' +
+              '<div class="flex items-center gap-2"><span class="font-bold text-[#A3C78C]" data-tt-elapsed="' + ttEsc(e.started_at) + '">' + ttClock(Date.now() - new Date(e.started_at).getTime()) + '</span>' +
+              '<button type="button" data-tt-stop="' + ttEsc(e.id) + '" class="px-3 py-1 rounded bg-red-800 text-white text-xs font-bold">Stop</button></div>' +
+            '</div>').join('') : '<div class="text-xs text-stone-500">No timers running.</div>') +
+        '</div>' +
+        '<div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-2" data-tt-other>' +
+          '<div class="font-bold text-sm">Other Work</div>' +
+          '<p class="text-xs text-stone-400">Time that is not tied to a job, such as truck maintenance or paperwork.</p>' +
+          '<div class="grid grid-cols-2 gap-2">' +
+            '<label class="text-xs text-stone-400">Category<select id="tt-other-category" class="' + TT_INPUT + ' mt-1">' + TT_CATEGORIES.map(c => '<option>' + c + '</option>').join('') + '</select></label>' +
+            '<label class="text-xs text-stone-400">Who<select id="tt-other-person" class="' + TT_INPUT + ' mt-1">' + TT_PEOPLE.map(p => '<option' + (p === person ? ' selected' : '') + '>' + p + '</option>').join('') + '</select></label>' +
+          '</div>' +
+          '<div class="space-y-1">' + TT_PEOPLE.map(p => {
+            const run = ttRunningFor(p);
+            const here = run && run.work_type === 'Other Work';
+            return '<div class="flex flex-wrap items-center gap-2"><span class="text-xs font-bold w-14">' + p + '</span>' +
+              (here
+                ? '<button type="button" data-tt-stop="' + ttEsc(run.id) + '" class="px-3 py-1 rounded bg-red-800 text-white text-xs font-bold">Stop</button><span class="text-sm font-bold text-[#A3C78C]" data-tt-elapsed="' + ttEsc(run.started_at) + '">' + ttClock(Date.now() - new Date(run.started_at).getTime()) + '</span>'
+                : '<button type="button" data-tt-start data-tt-kind="other" data-tt-ref="" data-tt-who="' + p + '" class="px-3 py-1 rounded bg-[#4A633C] text-white text-xs font-bold">Start</button>') +
+              (run && !here ? '<span class="text-xs text-yellow-300">Running: ' + ttEsc(ttTargetLabel(run)) + '</span>' : '') +
+            '</div>';
+          }).join('') + '</div>' +
+          '<button type="button" data-tt-add-other class="px-3 py-1 rounded border border-[#3B5030] text-xs">Add time</button>' +
+          '<div id="tt-other-form"></div>' +
+        '</div>' +
+        '<div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-2">' +
+          '<div class="flex justify-between gap-2 flex-wrap"><div class="font-bold text-sm">All time entries</div><div class="text-sm font-bold text-[#A3C78C]" data-tt-filtered-total>' + ttHours(total) + '</div></div>' +
+          (ttError ? '<div class="text-xs text-red-400">' + ttEsc(ttError) + '</div>' : '') +
+          '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' +
+            '<select id="tt-filter-person" aria-label="Filter by person" class="' + TT_INPUT + '">' + opt('', 'Everyone', ttFilters.person) + TT_PEOPLE.map(p => opt(p, p, ttFilters.person)).join('') + '</select>' +
+            '<select id="tt-filter-month" aria-label="Filter by month" class="' + TT_INPUT + '">' + opt('', 'All months', ttFilters.month) + months.map(m => opt(m, m, ttFilters.month)).join('') + '</select>' +
+            '<select id="tt-filter-category" aria-label="Filter by category" class="' + TT_INPUT + '">' + opt('', 'All categories', ttFilters.category) + cats.map(c => opt(c, c, ttFilters.category)).join('') + '</select>' +
+          '</div>' +
+          '<div class="space-y-1">' + (filtered.length ? filtered.map(e =>
+            '<div class="text-xs text-stone-400 px-1">' + ttEsc(ttTargetLabel(e)) + '</div>' + ttEntryRow(e)
+          ).join('') : '<div class="text-xs text-stone-500">No time entries match these filters.</div>') + '</div>' +
+        '</div>';
+    }
+
+    function ttMountPanels() {
+      const place = (card, kind, ref, before) => {
+        if (!card || card.querySelector(':scope > [data-tt-panel]')) return;
+        const wrap = document.createElement('div');
+        wrap.innerHTML = ttPanelHtml(kind, ref);
+        const panel = wrap.firstElementChild;
+        if (before) card.insertBefore(panel, before);
+        else card.appendChild(panel);
+      };
+      document.querySelectorAll('#jobs-list > div, #completed-list > div').forEach(card => {
+        const btn = card.querySelector('button[onclick^="editJob("]');
+        if (!btn) return;
+        const m = (btn.getAttribute('onclick') || '').match(/editJob\('([^']+)'\)/);
+        if (m) place(card, 'dumpster', m[1]);
+      });
+      document.querySelectorAll('#junk-list [data-junk-job]').forEach(card => place(card, 'junk', card.getAttribute('data-junk-job')));
+      document.querySelectorAll('#fw-list [data-fw-action="edit"]').forEach(btn => {
+        const card = btn.closest('.bg-\\[\\#1A2018\\]') || btn.parentElement.parentElement;
+        place(card, 'firewood', btn.getAttribute('data-id'));
+      });
+
+      const modal = document.getElementById('modal-body');
+      if (modal && modal.querySelector('#ej-name') && !modal.querySelector('[data-tt-panel]')) {
+        const saveBtn = modal.querySelector('button[onclick^="saveJobEdit("]');
+        const m = saveBtn && (saveBtn.getAttribute('onclick') || '').match(/saveJobEdit\('([^']+)'\)/);
+        if (m) {
+          const wrap = document.createElement('div');
+          wrap.innerHTML = ttPanelHtml('dumpster', m[1]);
+          saveBtn.parentElement.insertBefore(wrap.firstElementChild, saveBtn);
+        }
+      }
+      const junkForm = document.getElementById('junk-form');
+      if (junkForm && !junkForm.classList.contains('hidden') && ttLastEdit.junk && !junkForm.querySelector('[data-tt-panel]')) {
+        const wrap = document.createElement('div');
+        wrap.innerHTML = ttPanelHtml('junk', ttLastEdit.junk);
+        junkForm.appendChild(wrap.firstElementChild);
+      }
+      const fwForm = document.getElementById('fw-form');
+      if (fwForm && ttLastEdit.firewood && !fwForm.querySelector('[data-tt-panel]') && /Edit Firewood Sale/.test(fwForm.textContent || '')) {
+        const wrap = document.createElement('div');
+        wrap.innerHTML = ttPanelHtml('firewood', ttLastEdit.firewood);
+        const save = fwForm.querySelector('#f-save');
+        if (save) save.parentElement.insertBefore(wrap.firstElementChild, save);
+        else fwForm.appendChild(wrap.firstElementChild);
+      }
+    }
+
+    function ttRefreshPanels() {
+      document.querySelectorAll('[data-tt-panel]').forEach(panel => {
+        if (panel.querySelector('[data-tt-form]')) return;
+        const kind = panel.dataset.ttKind;
+        const ref = panel.dataset.ttRef;
+        const task = panel.querySelector('[data-tt-task]');
+        const person = panel.querySelector('[data-tt-person]');
+        const taskVal = task ? task.value : '';
+        const personVal = person ? person.value : '';
+        const wrap = document.createElement('div');
+        wrap.innerHTML = ttPanelHtml(kind, ref);
+        const next = wrap.firstElementChild;
+        panel.replaceWith(next);
+        const t2 = next.querySelector('[data-tt-task]');
+        const p2 = next.querySelector('[data-tt-person]');
+        if (t2 && taskVal) t2.value = taskVal;
+        if (p2 && personVal) p2.value = personVal;
+      });
+    }
+
+    function ttRenderAll() {
+      ttEnsureTab();
+      ttMountPanels();
+      ttRefreshPanels();
+      ttRenderHours();
+      const reports = document.getElementById('tab-reports');
+      if (reports && !reports.classList.contains('hidden') && typeof renderPeriodReports === 'function') {
+        try { renderPeriodReports(); } catch (e) { console.error(e); }
+      }
+    }
+
+    function ttTick() {
+      document.querySelectorAll('[data-tt-elapsed]').forEach(el => {
+        const start = new Date(el.getAttribute('data-tt-elapsed')).getTime();
+        if (Number.isFinite(start)) el.textContent = ttClock(Date.now() - start);
+      });
+    }
+
+    function ttHoursReport(mode, month, year) {
+      const inPeriod = e => reportInPeriod(String(e.entry_date || '').slice(0, 10), mode, month, year);
+      const rows = ttEntries.filter(inPeriod);
+      const mins = { Dumpster: 0, 'Junk Removal': 0, Firewood: 0, 'Other Work': 0, Keith: 0, Haylie: 0, total: 0 };
+      rows.forEach(e => {
+        const m = ttMinutesOf(e);
+        mins.total += m;
+        if (mins[e.work_type] != null) mins[e.work_type] += m;
+        if (mins[e.person] != null) mins[e.person] += m;
+      });
+      const d = reportData(mode, month, year);
+      const dump = (state.jobs || []).filter(j => !isCancelledJob(j) && reportInPeriod(reportDumpsterDate(j), mode, month, year));
+      const junk = junkActive().filter(j => reportInPeriod(String(j.job_date || '').slice(0, 10), mode, month, year));
+      const dumpLbs = dump.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
+      const junkLbs = junk.reduce((s, j) => s + (parseInt(j.weight_lbs) || 0), 0);
+      const dumpLand = dumpLbs / 2000 * LANDFILL_COST_PER_TON;
+      const junkLand = junkLbs / 2000 * LANDFILL_COST_PER_TON;
+      const landfill = (d.lbs / 2000) * LANDFILL_COST_PER_TON;
+      return {
+        mins,
+        sales: d.total,
+        landfill,
+        net: d.total - landfill,
+        dumpNet: d.dumpSales - dumpLand,
+        junkNet: d.junkSales - junkLand,
+        fwNet: d.fwSales,
+        dumpLand, junkLand
+      };
+    }
+
+    function ttReportBlock(mode, month, year) {
+      const h = ttHoursReport(mode, month, year);
+      const rate = LANDFILL_COST_PER_TON.toFixed(2);
+      const row = (name, minutes, net, showRate) =>
+        '<div class="flex justify-between gap-3 py-1 border-b border-[#232B21] text-sm"><span class="text-stone-300">' + name + '</span>' +
+        '<span class="text-right"><b>' + ttHours(minutes) + '</b>' + (showRate ? ' <span class="text-[#A3C78C]">' + ttRate(net, minutes) + '</span>' : '') + '</span></div>';
+      return '<div class="bg-[#0F1410] p-3 rounded-lg border border-[#3B5030] space-y-1" data-tt-report>' +
+        '<div class="text-xs font-bold text-stone-200">Hours Worked</div>' +
+        (ttError ? '<div class="text-xs text-red-400">' + ttEsc(ttError) + '</div>' : '') +
+        '<div class="flex justify-between gap-3 py-1"><span class="font-bold">Total hours</span><span class="font-black text-[#A3C78C]" data-tt-hours-total>' + ttHours(h.mins.total) + '</span></div>' +
+        row('Keith', h.mins.Keith, 0, false) +
+        row('Haylie', h.mins.Haylie, 0, false) +
+        row('Dumpster', h.mins.Dumpster, h.dumpNet, true) +
+        row('Junk Removal', h.mins['Junk Removal'], h.junkNet, true) +
+        row('Firewood', h.mins.Firewood, h.fwNet, true) +
+        row('Other Work', h.mins['Other Work'], 0, false) +
+        '<div class="flex justify-between gap-3 pt-2 text-sm"><span class="font-bold">Earnings per hour</span><span class="font-black text-[#A3C78C]" data-tt-eph>' + ttRate(h.net, h.mins.total) + '</span></div>' +
+        '<div class="text-xs text-stone-500">after landfill at $' + rate + '/ton. Landfill cost: ' + ttMoney(h.landfill) + ' (' + (h.landfill / LANDFILL_COST_PER_TON).toFixed(2) + ' tons). Sales minus landfill: ' + ttMoney(h.net) + '. Other Work hours count in the overall rate and have no sales of their own. Running timers count up to now.</div>' +
+      '</div>';
+    }
+
+    function ttPatchReports() {
+      const host = document.getElementById('period-reports');
+      if (!host) return;
+      const summary = host.querySelector('[data-period-summary]');
+      if (summary && !summary.querySelector('[data-tt-report]')) {
+        summary.insertAdjacentHTML('beforeend', ttReportBlock(reportMode, reportMonth, reportYear));
+      }
+      const table = host.querySelector('[data-report-table]');
+      if (table && !table.querySelector('[data-tt-hours-col]')) {
+        const head = table.querySelector('thead tr');
+        if (head) head.insertAdjacentHTML('beforeend', '<th class="py-1 pr-2 text-right" data-tt-hours-col>Hours</th><th class="py-1 pr-2 text-right">$/hour</th>');
+        table.querySelectorAll('tbody tr[data-report-month]').forEach(tr => {
+          const key = tr.getAttribute('data-report-month');
+          const h = ttHoursReport('month', key, key.slice(0, 4));
+          tr.insertAdjacentHTML('beforeend', '<td class="py-1 pr-2 text-right" data-tt-month-hours>' + ttHours(h.mins.total) + '</td><td class="py-1 pr-2 text-right">' + ttRate(h.net, h.mins.total) + '</td>');
+        });
+        const total = table.querySelector('[data-report-year-total]');
+        if (total) {
+          const h = ttHoursReport('year', reportMonth, reportYear);
+          total.insertAdjacentHTML('beforeend', '<td class="py-1 pr-2 text-right">' + ttHours(h.mins.total) + '</td><td class="py-1 pr-2 text-right">' + ttRate(h.net, h.mins.total) + '</td>');
+        }
+      }
+    }
+
+    document.addEventListener('click', async e => {
+      const t = e.target.closest && e.target.closest('[data-tt-start],[data-tt-stop],[data-tt-add],[data-tt-add-other],[data-tt-save],[data-tt-cancel],[data-tt-edit],[data-tt-delete],[onclick*="openJunkForm"],[data-fw-action="edit"]');
+      if (!t) return;
+      if (t.matches('[onclick*="openJunkForm"]')) {
+        const m = (t.getAttribute('onclick') || '').match(/openJunkForm\('([^']+)'\)/);
+        ttLastEdit.junk = m ? m[1] : null;
+        setTimeout(ttMountPanels, 0);
+        return;
+      }
+      if (t.matches('[data-fw-action="edit"]')) {
+        ttLastEdit.firewood = t.getAttribute('data-id');
+        setTimeout(ttMountPanels, 0);
+        return;
+      }
+      if (t.hasAttribute('data-tt-start')) {
+        const panel = t.closest('[data-tt-panel], [data-tt-other]');
+        const kind = t.getAttribute('data-tt-kind');
+        const ref = t.getAttribute('data-tt-ref');
+        const person = t.getAttribute('data-tt-who');
+        let task = '';
+        if (kind === 'dumpster' && panel) task = (panel.querySelector('[data-tt-task]') || {}).value || 'Delivery';
+        if (kind === 'other') task = (document.getElementById('tt-other-category') || {}).value || 'Other';
+        await ttStart(kind, ref, person, task);
+        return;
+      }
+      if (t.hasAttribute('data-tt-stop')) {
+        if (ttBusy) return;
+        ttBusy = true;
+        try { await ttStop(t.getAttribute('data-tt-stop')); }
+        catch (err) { alert('Could not stop the timer: ' + (err.message || err)); }
+        finally { ttBusy = false; }
+        return;
+      }
+      if (t.hasAttribute('data-tt-add')) {
+        const panel = t.closest('[data-tt-panel]');
+        const host = panel.querySelector('[data-tt-form-host]');
+        host.innerHTML = ttFormHtml(panel.dataset.ttKind, panel.dataset.ttRef, null);
+        return;
+      }
+      if (t.hasAttribute('data-tt-add-other')) {
+        const host = document.getElementById('tt-other-form');
+        host.innerHTML = ttFormHtml('other', '', null);
+        const cat = document.getElementById('tt-other-category');
+        const who = document.getElementById('tt-other-person');
+        const form = host.querySelector('[data-tt-form]');
+        if (cat) form.querySelector('[data-f="category"]').value = cat.value;
+        if (who) form.querySelector('[data-f="person"]').value = who.value;
+        return;
+      }
+      if (t.hasAttribute('data-tt-save')) {
+        await ttSaveManual(t.closest('[data-tt-form]'));
+        return;
+      }
+      if (t.hasAttribute('data-tt-cancel')) {
+        const form = t.closest('[data-tt-form]');
+        if (form) form.remove();
+        return;
+      }
+      if (t.hasAttribute('data-tt-edit')) {
+        const entry = ttEntries.find(x => String(x.id) === String(t.getAttribute('data-tt-edit')));
+        if (!entry) return;
+        const kind = entry.work_type === 'Other Work' ? 'other' : entry.job_kind;
+        const row = t.closest('[data-tt-entry]');
+        const existing = row.parentElement.querySelector('[data-tt-form][data-tt-id="' + entry.id + '"]');
+        if (existing) return;
+        row.insertAdjacentHTML('afterend', ttFormHtml(kind, entry.job_ref || '', entry));
+        return;
+      }
+      if (t.hasAttribute('data-tt-delete')) {
+        await ttDelete(t.getAttribute('data-tt-delete'));
+      }
+    });
+
+    document.addEventListener('change', e => {
+      const mode = e.target.closest && e.target.matches('[data-f="mode"]') ? e.target : null;
+      if (mode) {
+        const form = mode.closest('[data-tt-form]');
+        const range = ttMode(form) === 'range';
+        form.querySelector('[data-tt-duration]').hidden = range;
+        form.querySelector('[data-tt-range]').hidden = !range;
+      }
+      if (e.target.id === 'tt-filter-person') { ttFilters.person = e.target.value; ttRenderHours(); }
+      if (e.target.id === 'tt-filter-month') { ttFilters.month = e.target.value; ttRenderHours(); }
+      if (e.target.id === 'tt-filter-category') { ttFilters.category = e.target.value; ttRenderHours(); }
+    });
+
+    const ttOrigSwitch = switchTab;
+    window.switchTab = switchTab = function(t) {
+      if (t === 'hours') {
+        ['today','fleet','jobs','junk','customers','firewood','quotes','messages','reports','completed','hours','calendar','invoices','expenses'].forEach(id => {
+          const el = document.getElementById('tab-' + id);
+          if (el) el.classList.add('hidden');
+        });
+        document.getElementById('tab-hours').classList.remove('hidden');
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('tab-active'));
+        const btn = document.querySelector('.tab-btn[onclick="switchTab(\'hours\')"]');
+        if (btn) btn.classList.add('tab-active');
+        ttLoad();
+        ttRenderHours();
+        return;
+      }
+      const hours = document.getElementById('tab-hours');
+      if (hours) hours.classList.add('hidden');
+      ttOrigSwitch(t);
+      if (t === 'reports') ttPatchReports();
+      setTimeout(() => { ttMountPanels(); ttRefreshPanels(); if (t === 'reports') ttPatchReports(); }, 0);
+    };
+
+    const ttOrigPeriod = renderPeriodReports;
+    window.renderPeriodReports = renderPeriodReports = function() {
+      const result = ttOrigPeriod.apply(this, arguments);
+      ttPatchReports();
+      return result;
+    };
+
+    ['renderJobs', 'renderCompleted', 'renderJunk'].forEach(name => {
+      const orig = window[name] || eval(name);
+      const wrapped = function() {
+        const result = orig.apply(this, arguments);
+        ttMountPanels();
+        return result;
+      };
+      window[name] = wrapped;
+      try { eval(name + ' = wrapped'); } catch (e) {}
+    });
+
+    const ttObserver = new MutationObserver(() => { ttMountPanels(); });
+    ttObserver.observe(document.body, { childList: true, subtree: true });
+
+    async function ttBoot() {
+      ttEnsureTab();
+      try {
+        if (sb && sb.auth) {
+          const { data } = await sb.auth.getSession();
+          ttSignedEmail = data && data.session && data.session.user ? (data.session.user.email || '') : '';
+        }
+      } catch (e) {}
+      if (ttSignedIn()) await ttLoad();
+    }
+    ttBoot();
+    const ttAdminView = document.getElementById('admin-view');
+    if (ttAdminView) {
+      new MutationObserver(() => { if (ttSignedIn() && !ttReady) ttBoot(); })
+        .observe(ttAdminView, { attributes: true, attributeFilter: ['class'] });
+    }
+    if (!ttTimer) ttTimer = setInterval(() => {
+      ttTick();
+      if (ttSignedIn() && !document.hidden) ttLoad();
+    }, 15000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && ttSignedIn()) ttLoad(); });
+    window.addEventListener('focus', () => { if (ttSignedIn()) ttLoad(); });
+
+
+    // ===== CRM v20: Overdue Alerts, Invoices, Expenses & Profit, Calendar, Review Requests, Today Route, Settings =====
+    const V20_BIZ = {
+      name: 'Oak & Iron Site & Supply LLC',
+      phone: '(330) 333-5414',
+      web: 'oakandironsitesupply.com',
+      email: 'oakandironsitesupply@gmail.com',
+      address: '618 Hallock Young Road, Mineral Ridge, OH 44440'
+    };
+    const V20_EXPENSE_CATS = [
+      'Fuel', 'Landfill/tipping', 'Truck maintenance', 'Bin repair',
+      'Equipment', 'Insurance', 'Phone', 'Software/website',
+      'Marketing', 'Firewood purchase', 'Other'
+    ];
+    const V20_PAY_METHODS = ['', 'Card', 'Cash', 'Check', 'Bank/ACH', 'Venmo', 'Zelle', 'QuickBooks', 'Other'];
+    const V20_EXPENSE_BUCKET = 'expense-receipts';
+    const V20_TABS = ['today', 'calendar', 'invoices', 'expenses'];
+    const V20_INP = 'w-full min-w-0 px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm';
+
+    let v20Settings = { google_review_url: '', default_pay_url: '', extra_day_rate: 15, landfill_rate: 59.50 };
+    let v20Invoices = [];
+    let v20Expenses = [];
+    let v20Reviews = {}; // key: kind:ref -> requested_date
+    let v20Ready = false;
+    let v20Loading = null;
+    let v20Busy = false;
+    let v20CalMode = 'week';
+    let v20CalAnchor = null; // YYYY-MM-DD
+    let v20TodayDate = null; // YYYY-MM-DD
+    let v20ExpFilter = { month: '', category: '' };
+    let v20InvFilter = { status: '' };
+    let v20ExpEditing = null;
+    let v20InvEditing = null;
+    let v20ReceiptUrlCache = {};
+
+    function v20Esc(v) {
+      return String(v ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    }
+    function v20Num(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; }
+    function v20Round(v) { return Math.round((v20Num(v) + Number.EPSILON) * 100) / 100; }
+    function v20Money(v) {
+      const n = v20Num(v);
+      return (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function v20Today() {
+      const d = new Date();
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function v20AddDays(ymd, days) {
+      const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (!m) return '';
+      const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + Number(days));
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function v20DiffDays(aYmd, bYmd) {
+      // returns (a - b) in whole days
+      const pa = String(aYmd || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+      const pb = String(bYmd || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (!pa || !pb) return null;
+      const da = Date.UTC(Number(pa[1]), Number(pa[2]) - 1, Number(pa[3]));
+      const db = Date.UTC(Number(pb[1]), Number(pb[2]) - 1, Number(pb[3]));
+      return Math.round((da - db) / 86400000);
+    }
+    function v20DateText(v) {
+      const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+      return m ? Number(m[2]) + '/' + Number(m[3]) + '/' + m[1] : String(v || '');
+    }
+    function v20SignedIn() {
+      const view = document.getElementById('admin-view');
+      return !!(view && !view.classList.contains('hidden') && sb);
+    }
+    function v20ExtraDayRate() {
+      const r = v20Num(v20Settings.extra_day_rate);
+      return r >= 0 ? r : 15;
+    }
+    function v20LandfillRate() {
+      const r = v20Num(v20Settings.landfill_rate);
+      return r >= 0 ? r : LANDFILL_COST_PER_TON;
+    }
+    function v20Toast(msg, bad) {
+      if (typeof gvToast === 'function') gvToast(msg, bad);
+      else if (bad) alert(msg);
+    }
+
+    // Override recalcJobFees and updateFees to respect Settings extra_day_rate (defaults to $15/day to match existing CRM).
+    window.recalcJobFees = recalcJobFees = function(job) {
+      const overLbs = Math.max(0, (parseInt(job.weight) || 0) - 4000);
+      job.overage = +(overLbs / 2000 * 95).toFixed(2);
+      job.daysFee = v20Round((job.extraDays || 0) * v20ExtraDayRate());
+      job.boardsFee = job.boards ? 20 : 0;
+      job.feesTotal = v20Round(job.overage + job.daysFee + job.boardsFee);
+    };
+    const v20OrigUpdateFees = updateFees;
+    window.updateFees = updateFees = function(jobId, field, value) {
+      const job = state.jobs.find(j => String(j.id) === String(jobId));
+      if (!job) return;
+      if (!feesStore[jobId]) feesStore[jobId] = {};
+      if (field !== 'weight') feesStore[jobId].weight = parseInt(job.weight) || 0;
+      if (field === 'weight') feesStore[jobId].weight = parseInt(value) || 0;
+      if (field === 'days') feesStore[jobId].extraDays = parseInt(value) || 0;
+      if (field === 'boards') feesStore[jobId].boards = parseInt(value) || 0;
+      const f = feesStore[jobId];
+      const overLbs = Math.max(0, (f.weight || 0) - 4000);
+      f.overage = +(overLbs / 2000 * 95).toFixed(2);
+      f.daysFee = v20Round((f.extraDays || 0) * v20ExtraDayRate());
+      f.boardsFee = f.boards ? 20 : 0;
+      f.feesTotal = v20Round(f.overage + f.daysFee + f.boardsFee);
+      Object.assign(job, f);
+      saveFees();
+      if (field === 'weight') saveWeightToDb(jobId, f.weight || 0);
+      updateClientSpend();
+      renderJobWeightViews();
+      refreshWeightTotals();
+      renderCustomers();
+      v20RenderOverdue();
+    };
+    void v20OrigUpdateFees;
+
+    // ===== Data Loading =====
+    async function v20LoadAll() {
+      if (!v20SignedIn()) return;
+      if (v20Loading) return v20Loading;
+      v20Loading = (async () => {
+        try {
+          const [setRes, invRes, expRes, revRes] = await Promise.all([
+            sb.from('oak_admin_settings').select('*').eq('id', 1),
+            sb.from('oak_invoices').select('*').order('invoice_number', { ascending: false }),
+            sb.from('oak_expenses').select('*').order('expense_date', { ascending: false }).order('created_at', { ascending: false }),
+            sb.from('oak_review_requests').select('*')
+          ]);
+          if (!setRes.error && setRes.data && setRes.data.length) {
+            const row = setRes.data[0];
+            v20Settings = {
+              google_review_url: row.google_review_url || '',
+              default_pay_url: row.default_pay_url || '',
+              extra_day_rate: row.extra_day_rate != null ? Number(row.extra_day_rate) : 15,
+              landfill_rate: row.landfill_rate != null ? Number(row.landfill_rate) : 59.50
+            };
+          }
+          if (!invRes.error && invRes.data) v20Invoices = invRes.data;
+          if (!expRes.error && expRes.data) v20Expenses = expRes.data;
+          if (!revRes.error && revRes.data) {
+            const map = {};
+            revRes.data.forEach(r => { map[r.job_kind + ':' + r.job_ref] = r.requested_date; });
+            v20Reviews = map;
+          }
+          v20Ready = true;
+          (state.jobs || []).forEach(j => recalcJobFees(j));
+        } catch (e) {
+          console.error('v20 load failed', e);
+        } finally {
+          v20Loading = null;
+        }
+        v20RenderAll();
+      })();
+      return v20Loading;
+    }
+
+    // ===== 1. Overdue Rental Alerts =====
+    function v20PackageDays(pkg) {
+      const s = String(pkg || '').toLowerCase();
+      if (s.includes('weekend')) return 3;
+      if (s.includes('10-day') || s.includes('10 day') || s.includes('extended')) return 10;
+      if (s.includes('contractor')) return 30;
+      if (s.includes('5-day') || s.includes('5 day') || s.includes('standard')) return 5;
+      return 5;
+    }
+    function v20JobEndDate(j) {
+      if (!j || !j.date) return '';
+      const base = v20PackageDays(j.package);
+      const extra = parseInt(j.extraDays) || 0;
+      return v20AddDays(String(j.date).slice(0, 10), base + extra);
+    }
+    function v20GetOverdueList() {
+      const today = v20Today();
+      const out = [];
+      (state.jobs || []).forEach(j => {
+        if (isCompletedJob(j) || isCancelledJob(j)) return;
+        const end = v20JobEndDate(j);
+        if (!end) return;
+        const diff = v20DiffDays(today, end);
+        if (diff === null) return;
+        if (diff >= -1) {
+          out.push({
+            job: j,
+            endDate: end,
+            daysOver: diff, // >0 overdue, 0 ends today, -1 ends tomorrow
+            owed: diff > 0 ? v20Round(diff * v20ExtraDayRate()) : 0
+          });
+        }
+      });
+      out.sort((a, b) => b.daysOver - a.daysOver);
+      return out;
+    }
+    function v20RenderOverdue() {
+      const list = v20GetOverdueList();
+      const overdueCount = list.filter(x => x.daysOver > 0).length;
+      // Badge on Jobs tab button
+      const jobsBtn = document.querySelector('.tab-btn[onclick="switchTab(\'jobs\')"]');
+      if (jobsBtn) {
+        let badge = jobsBtn.querySelector('[data-v20-overdue-badge]');
+        if (list.length) {
+          if (!badge) {
+            badge = document.createElement('span');
+            badge.setAttribute('data-v20-overdue-badge', '');
+            badge.className = 'ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-black';
+            jobsBtn.appendChild(badge);
+          }
+          badge.className = 'ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-black ' + (overdueCount ? 'bg-red-700 text-white' : 'bg-yellow-700 text-white');
+          badge.textContent = String(list.length);
+        } else if (badge) {
+          badge.remove();
+        }
+      }
+      // Alert banner at top of Jobs tab
+      const tab = document.getElementById('tab-jobs');
+      if (!tab) return;
+      let banner = document.getElementById('v20-overdue-banner');
+      if (!list.length) {
+        if (banner) banner.remove();
+        return;
+      }
+      if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'v20-overdue-banner';
+        tab.insertBefore(banner, tab.firstChild);
+      }
+      const rate = v20ExtraDayRate();
+      banner.className = 'bg-[#261614] border border-red-700 rounded-xl p-3 space-y-2 text-sm';
+      banner.innerHTML =
+        '<div class="flex justify-between items-center gap-2"><div class="font-black text-red-300">Rental Alerts (' + list.length + ')</div>' +
+        '<span class="text-xs text-stone-400">Extra days: ' + v20Money(rate) + '/day</span></div>' +
+        list.map(x => {
+          const j = x.job;
+          const label = x.daysOver > 0
+            ? '<span class="text-red-300 font-bold">' + x.daysOver + ' day' + (x.daysOver === 1 ? '' : 's') + ' overdue</span> • Extra owed: <b>' + v20Money(x.owed) + '</b>'
+            : (x.daysOver === 0 ? '<span class="text-yellow-300 font-bold">Ends today</span>' : '<span class="text-yellow-200 font-bold">Ends tomorrow</span>');
+          const addBtn = x.daysOver > 0
+            ? '<button type="button" data-v20-add-days="' + v20Esc(j.id) + '" data-v20-days="' + x.daysOver + '" class="px-3 py-1 rounded bg-[#4A633C] text-white text-xs font-bold">Add ' + x.daysOver + ' extra day' + (x.daysOver === 1 ? '' : 's') + ' to job</button>'
+            : '';
+          return '<div class="bg-[#1A2018] p-2.5 rounded-lg border border-[#3B5030] flex flex-wrap justify-between items-center gap-2" data-v20-alert-job="' + v20Esc(j.id) + '">' +
+            '<div class="min-w-0 text-xs"><div class="font-bold text-sm text-white">' + v20Esc(j.name) + (j.bin && j.bin !== '—' ? ' • ' + v20Esc(j.bin) : '') + '</div>' +
+            '<div class="text-stone-400">' + v20Esc(j.package || '') + ' • End: ' + v20DateText(x.endDate) + '</div>' +
+            '<div>' + label + '</div></div>' +
+            '<div class="flex gap-2 shrink-0">' + addBtn + '<button type="button" onclick="editJob(\'' + v20Esc(j.id) + '\')" class="px-2 py-1 rounded border border-[#3B5030] text-xs">Open</button></div>' +
+          '</div>';
+        }).join('');
+    }
+    function v20AddExtraDays(jobId, addCount) {
+      const j = (state.jobs || []).find(x => String(x.id) === String(jobId));
+      if (!j) return;
+      const next = (parseInt(j.extraDays) || 0) + (parseInt(addCount) || 0);
+      updateFees(jobId, 'days', next);
+      v20Toast('Added ' + addCount + ' extra day' + (addCount === 1 ? '' : 's') + ' (' + v20Money(next * v20ExtraDayRate()) + ' total extra days fee)');
+    }
+
+    // ===== Google Voice Shared Helper (for Invoices & Reviews) =====
+    function v20TextViaGoogleVoice(phoneRaw, name, body) {
+      const phone = typeof gvNormalizePhone === 'function' ? gvNormalizePhone(phoneRaw) : String(phoneRaw || '');
+      if (!phone) { v20Toast('This customer has no valid 10-digit phone number.', true); return false; }
+      const bodyEl = document.getElementById('msg-body');
+      const phoneEl = document.getElementById('msg-phone');
+      if (phoneEl) phoneEl.value = phone;
+      if (bodyEl) bodyEl.value = body;
+      if (typeof gvUpdateLinks === 'function') gvUpdateLinks();
+      if (typeof gvCopy === 'function') gvCopy(body, "Message copied — paste in Google Voice if it isn't filled in");
+      const url = (typeof gvIsIOS === 'function' && gvIsIOS()) ? GV_APP_URL : GV_WEB_URL;
+      window.open(url, '_blank', 'noopener,noreferrer');
+      const m = {
+        time: new Date().toLocaleString(),
+        template: 'sent via Google Voice',
+        body: 'To ' + (name ? name + ' ' : '') + '(' + phone + '): ' + body
+      };
+      state.messages.unshift(m);
+      try { save(); } catch (e) {}
+      try { Promise.resolve(saveMessageToDb(m)).catch(e => console.error(e)); } catch (e) {}
+      if (typeof renderMessages === 'function') renderMessages();
+      return true;
+    }
+
+    // ===== 2. Invoices =====
+    function v20NextInvoiceNumber() {
+      let maxNum = 1005; // QuickBooks invoice 1005 exists, so start at 1006 unless CRM has higher
+      v20Invoices.forEach(inv => {
+        const n = parseInt(inv.invoice_number, 10);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      });
+      (state.jobs || []).forEach(j => {
+        const m = String(j.invoiceNum || '').match(/(\d{3,})/);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (Number.isFinite(n) && n > maxNum) maxNum = n;
+        }
+      });
+      return maxNum + 1;
+    }
+    function v20PublicInvoiceUrl(token) {
+      return 'https://oakandironsitesupply.com/invoice.html?t=' + encodeURIComponent(token || '');
+    }
+    function v20JobToInvoiceDraft(kind, ref) {
+      const today = v20Today();
+      const due = v20AddDays(today, 7);
+      const base = {
+        id: null,
+        invoice_number: v20NextInvoiceNumber(),
+        job_kind: kind || null,
+        job_ref: ref != null ? String(ref) : null,
+        customer_id: null,
+        customer_name: '',
+        customer_phone: '',
+        customer_email: '',
+        customer_address: '',
+        issue_date: today,
+        due_date: due,
+        status: 'Draft',
+        line_items: [],
+        tax_rate: 0,
+        amount_paid: 0,
+        paid_date: null,
+        payment_method: '',
+        pay_url: v20Settings.default_pay_url || '',
+        notes: ''
+      };
+      if (kind === 'dumpster') {
+        const j = (state.jobs || []).find(x => String(x.id) === String(ref));
+        if (!j) return base;
+        const c = (state.customers || []).find(x => String(x.id) === String(j.clientId)) ||
+          (state.customers || []).find(x => crmName(x.name) === crmName(j.name));
+        base.customer_id = c ? String(c.id) : (j.clientId || null);
+        base.customer_name = j.name || (c && c.name) || '';
+        base.customer_phone = j.phone || (c && c.phone) || '';
+        base.customer_email = j.email || (c && c.email) || '';
+        base.customer_address = j.address || (c && customerFirstJobSite(c)) || '';
+        base.line_items.push({ description: (j.package || 'Dumpster Rental') + (j.bin && j.bin !== '—' ? ' (' + j.bin + ')' : ''), qty: 1, rate: v20Round(j.total || 0), amount: v20Round(j.total || 0) });
+        if ((parseInt(j.extraDays) || 0) > 0) {
+          const days = parseInt(j.extraDays);
+          const rate = v20ExtraDayRate();
+          base.line_items.push({ description: 'Extra rental days', qty: days, rate, amount: v20Round(days * rate) });
+        }
+        const overLbs = Math.max(0, (parseInt(j.weight) || 0) - 4000);
+        if (overLbs > 0) {
+          const tons = +(overLbs / 2000).toFixed(3);
+          base.line_items.push({ description: 'Weight overage (' + tons.toFixed(2) + ' tons @ $95/ton)', qty: tons, rate: 95, amount: v20Round(tons * 95) });
+        }
+        if (j.boards) {
+          base.line_items.push({ description: 'Driveway protection boards', qty: 1, rate: 20, amount: 20 });
+        }
+        if (j.paymentStatus === 'Paid') base.status = 'Paid';
+        else if (j.paymentStatus === 'Partial') base.status = 'Partial';
+      } else if (kind === 'junk') {
+        const j = (typeof junkJobs !== 'undefined' ? junkJobs : []).find(x => String(x.id) === String(ref));
+        if (!j) return base;
+        const c = j.customer_id ? (state.customers || []).find(x => String(x.id) === String(j.customer_id)) : null;
+        base.customer_id = j.customer_id || null;
+        base.customer_name = junkName(j);
+        base.customer_phone = j.phone || (c && c.phone) || '';
+        base.customer_email = (c && c.email) || '';
+        base.customer_address = j.address || (c && customerFirstJobSite(c)) || '';
+        base.line_items.push({ description: 'Junk Removal' + (j.description ? ' — ' + j.description : ''), qty: 1, rate: v20Round(j.price || 0), amount: v20Round(j.price || 0) });
+        base.amount_paid = v20Round(j.amount_paid || 0);
+        if (j.payment_status === 'Paid') base.status = 'Paid';
+        else if (j.payment_status === 'Partial') base.status = 'Partial';
+      } else if (kind === 'firewood') {
+        const s = (typeof oakFwSales === 'function' ? oakFwSales() : []).find(x => String(x.id) === String(ref));
+        if (!s) return base;
+        const c = s.customer_id ? (state.customers || []).find(x => String(x.id) === String(s.customer_id)) : null;
+        base.customer_id = s.customer_id || null;
+        base.customer_name = (c && c.name) || s.customer_name || '';
+        base.customer_phone = (c && c.phone) || '';
+        base.customer_email = (c && c.email) || '';
+        base.customer_address = s.delivery_address || (c && customerFirstJobSite(c)) || '';
+        const qty = v20Num(s.quantity) || 1;
+        const rate = v20Num(s.price_per_unit);
+        base.line_items.push({ description: 'Firewood — ' + (s.wood_condition || '') + ' ' + (s.wood_type || '') + ' (' + (s.unit || '') + ')', qty, rate, amount: v20Round(qty * rate) });
+        if (v20Num(s.delivery_fee) > 0) {
+          base.line_items.push({ description: 'Firewood delivery', qty: 1, rate: v20Round(s.delivery_fee), amount: v20Round(s.delivery_fee) });
+        }
+        base.amount_paid = v20Round(s.amount_paid || 0);
+        if (s.payment_status === 'Paid') base.status = 'Paid';
+        else if (s.payment_status === 'Partial') base.status = 'Partial';
+      }
+      if (!base.line_items.length) base.line_items.push({ description: '', qty: 1, rate: 0, amount: 0 });
+      return base;
+    }
+
+    function v20OpenInvoiceForm(invOrDraft) {
+      v20InvEditing = invOrDraft.id || null;
+      const d = invOrDraft;
+      let modal = document.getElementById('v20-invoice-modal');
+      if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'v20-invoice-modal';
+        modal.className = 'fixed inset-0 bg-black/80 flex items-center justify-center p-3 z-50 overflow-y-auto';
+        document.body.appendChild(modal);
+      }
+      modal.classList.remove('hidden');
+      const items = Array.isArray(d.line_items) && d.line_items.length ? d.line_items : [{ description: '', qty: 1, rate: 0, amount: 0 }];
+      modal.innerHTML =
+        '<div class="bg-[#1A2018] p-4 rounded-2xl border border-[#3B5030] w-full max-w-lg max-h-[92vh] overflow-y-auto space-y-3" data-v20-inv-form>' +
+          '<div class="flex justify-between items-center"><h3 class="font-black text-lg text-white">' + (d.id ? 'Edit Invoice #' + d.invoice_number : 'New Invoice #' + d.invoice_number) + '</h3>' +
+          '<button type="button" onclick="v20CloseInvoiceModal()" class="text-stone-400 text-xl leading-none">&times;</button></div>' +
+          '<input type="hidden" id="v20-inv-kind" value="' + v20Esc(d.job_kind || '') + '" />' +
+          '<input type="hidden" id="v20-inv-ref" value="' + v20Esc(d.job_ref || '') + '" />' +
+          '<input type="hidden" id="v20-inv-cid" value="' + v20Esc(d.customer_id || '') + '" />' +
+          '<div class="grid grid-cols-2 gap-2">' +
+            '<label class="text-xs text-stone-400">Invoice #<input id="v20-inv-num" type="number" value="' + v20Esc(d.invoice_number) + '" class="' + V20_INP + ' mt-1" /></label>' +
+            '<label class="text-xs text-stone-400">Status<select id="v20-inv-status" class="' + V20_INP + ' mt-1">' +
+              ['Draft','Sent','Paid','Partial','Overdue'].map(st => '<option' + (d.status === st ? ' selected' : '') + '>' + st + '</option>').join('') +
+            '</select></label>' +
+            '<label class="text-xs text-stone-400">Issue date<input id="v20-inv-date" type="date" value="' + v20Esc(d.issue_date || v20Today()) + '" class="' + V20_INP + ' mt-1" /></label>' +
+            '<label class="text-xs text-stone-400">Due date<input id="v20-inv-due" type="date" value="' + v20Esc(d.due_date || '') + '" class="' + V20_INP + ' mt-1" /></label>' +
+          '</div>' +
+          '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' +
+            '<input id="v20-inv-cname" value="' + v20Esc(d.customer_name || '') + '" placeholder="Customer name" class="' + V20_INP + '" />' +
+            '<input id="v20-inv-cphone" value="' + v20Esc(d.customer_phone || '') + '" placeholder="Phone" class="' + V20_INP + '" />' +
+            '<input id="v20-inv-cemail" type="email" value="' + v20Esc(d.customer_email || '') + '" placeholder="Email" class="' + V20_INP + '" />' +
+            '<input id="v20-inv-caddr" value="' + v20Esc(d.customer_address || '') + '" placeholder="Address" class="' + V20_INP + '" />' +
+          '</div>' +
+          '<div class="space-y-2"><div class="flex justify-between items-center"><span class="text-xs font-bold text-[#A3C78C]">Line items</span>' +
+          '<button type="button" onclick="v20AddInvLine()" class="text-xs underline text-[#A3C78C]">+ Add item</button></div>' +
+          '<div id="v20-inv-lines" class="space-y-2">' + items.map(v20InvLineRowHtml).join('') + '</div></div>' +
+          '<div class="grid grid-cols-2 gap-2">' +
+            '<label class="text-xs text-stone-400">Tax % (0 = none)<input id="v20-inv-tax" type="number" step="0.01" min="0" value="' + v20Esc(v20Num(d.tax_rate) * 100) + '" oninput="v20RecalcInvForm()" class="' + V20_INP + ' mt-1" /></label>' +
+            '<div class="bg-[#0F1410] p-2 rounded border border-[#3B5030] flex flex-col justify-center text-right"><span class="text-xs text-stone-400">Total</span><b id="v20-inv-total-preview" class="text-lg text-[#A3C78C]">$0.00</b></div>' +
+          '</div>' +
+          '<label class="block text-xs text-stone-400">Pay online link (optional)<input id="v20-inv-payurl" type="url" value="' + v20Esc(d.pay_url || '') + '" placeholder="https://..." class="' + V20_INP + ' mt-1" /></label>' +
+          '<label class="block text-xs text-stone-400">Notes<textarea id="v20-inv-notes" rows="2" class="' + V20_INP + ' mt-1">' + v20Esc(d.notes || '') + '</textarea></label>' +
+          '<p id="v20-inv-err" class="hidden text-xs text-red-400"></p>' +
+          '<div class="flex gap-2"><button type="button" id="v20-inv-save" onclick="v20SaveInvoice()" class="flex-1 py-2 rounded bg-[#4A633C] text-white font-bold text-sm">Save Invoice</button>' +
+          '<button type="button" onclick="v20CloseInvoiceModal()" class="px-4 py-2 rounded border border-[#3B5030] text-sm">Cancel</button></div>' +
+        '</div>';
+      v20RecalcInvForm();
+    }
+    function v20InvLineRowHtml(item) {
+      return '<div class="grid grid-cols-12 gap-1 items-center" data-v20-line>' +
+        '<input data-l="desc" value="' + v20Esc(item.description || '') + '" placeholder="Description" class="col-span-6 px-2 py-1.5 rounded bg-[#0F1410] border border-[#3B5030] text-xs" />' +
+        '<input data-l="qty" type="number" step="any" value="' + v20Esc(item.qty ?? 1) + '" oninput="v20RecalcInvForm()" placeholder="Qty" class="col-span-2 px-1.5 py-1.5 rounded bg-[#0F1410] border border-[#3B5030] text-xs" />' +
+        '<input data-l="rate" type="number" step="0.01" value="' + v20Esc(item.rate ?? 0) + '" oninput="v20RecalcInvForm()" placeholder="Rate" class="col-span-3 px-1.5 py-1.5 rounded bg-[#0F1410] border border-[#3B5030] text-xs" />' +
+        '<button type="button" onclick="this.closest(\'[data-v20-line]\').remove();v20RecalcInvForm()" class="col-span-1 text-red-400 text-sm font-bold">&times;</button>' +
+      '</div>';
+    }
+    function v20AddInvLine() {
+      const host = document.getElementById('v20-inv-lines');
+      if (host) host.insertAdjacentHTML('beforeend', v20InvLineRowHtml({ description: '', qty: 1, rate: 0 }));
+    }
+    function v20ReadInvLines() {
+      return Array.from(document.querySelectorAll('#v20-inv-lines [data-v20-line]')).map(row => {
+        const description = row.querySelector('[data-l="desc"]').value.trim();
+        const qty = v20Num(row.querySelector('[data-l="qty"]').value);
+        const rate = v20Num(row.querySelector('[data-l="rate"]').value);
+        return { description, qty, rate, amount: v20Round(qty * rate) };
+      }).filter(it => it.description || it.amount > 0);
+    }
+    function v20RecalcInvForm() {
+      const items = v20ReadInvLines();
+      const sub = v20Round(items.reduce((s, it) => s + it.amount, 0));
+      const taxPct = Math.max(0, v20Num((document.getElementById('v20-inv-tax') || {}).value));
+      const tax = v20Round(sub * (taxPct / 100));
+      const total = v20Round(sub + tax);
+      const el = document.getElementById('v20-inv-total-preview');
+      if (el) el.textContent = v20Money(total);
+      return { items, sub, taxRate: v20Round(taxPct) / 100, tax, total };
+    }
+    function v20CloseInvoiceModal() {
+      const modal = document.getElementById('v20-invoice-modal');
+      if (modal) modal.classList.add('hidden');
+      v20InvEditing = null;
+    }
+    async function v20SaveInvoice() {
+      if (v20Busy) return;
+      const errEl = document.getElementById('v20-inv-err');
+      const showErr = m => { errEl.textContent = m; errEl.classList.remove('hidden'); };
+      const num = parseInt(document.getElementById('v20-inv-num').value, 10);
+      const cname = document.getElementById('v20-inv-cname').value.trim();
+      if (!Number.isFinite(num) || num <= 0) return showErr('Enter a valid invoice number.');
+      if (!cname) return showErr('Enter a customer name.');
+      const calc = v20RecalcInvForm();
+      if (!calc.items.length) return showErr('Add at least one line item.');
+      const row = {
+        invoice_number: num,
+        job_kind: document.getElementById('v20-inv-kind').value || null,
+        job_ref: document.getElementById('v20-inv-ref').value || null,
+        customer_id: document.getElementById('v20-inv-cid').value || null,
+        customer_name: cname,
+        customer_phone: document.getElementById('v20-inv-cphone').value.trim(),
+        customer_email: document.getElementById('v20-inv-cemail').value.trim(),
+        customer_address: document.getElementById('v20-inv-caddr').value.trim(),
+        issue_date: document.getElementById('v20-inv-date').value || v20Today(),
+        due_date: document.getElementById('v20-inv-due').value || null,
+        status: document.getElementById('v20-inv-status').value,
+        line_items: calc.items,
+        subtotal: calc.sub,
+        tax_rate: calc.taxRate,
+        tax_amount: calc.tax,
+        total: calc.total,
+        pay_url: document.getElementById('v20-inv-payurl').value.trim(),
+        notes: document.getElementById('v20-inv-notes').value.trim(),
+        updated_at: new Date().toISOString()
+      };
+      if (!v20InvEditing) {
+        // Generate an unguessable token on the client too (for offline/mocked tests; Postgres default also generates one).
+        const bytes = new Uint8Array(18);
+        crypto.getRandomValues(bytes);
+        row.public_token = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+      }
+      v20Busy = true;
+      try {
+        const q = v20InvEditing
+          ? sb.from('oak_invoices').update(row).eq('id', v20InvEditing)
+          : sb.from('oak_invoices').insert([row]);
+        const { data, error } = await q.select();
+        if (error) throw error;
+        if (!data || !data.length) throw new Error('Invoice was not saved.');
+        const saved = data[0];
+        // Also record invoice number on dumpster job extras if linked
+        if (saved.job_kind === 'dumpster' && saved.job_ref) {
+          const j = (state.jobs || []).find(x => String(x.id) === String(saved.job_ref));
+          if (j) {
+            j.invoiceNum = '#' + saved.invoice_number;
+            feesStore[j.id] = Object.assign({}, feesStore[j.id] || {}, { invoiceNum: j.invoiceNum });
+            saveFees();
+          }
+        }
+        await v20LoadAll();
+        v20ViewInvoice(saved.id);
+        v20Toast('Invoice #' + saved.invoice_number + ' saved');
+      } catch (e) {
+        console.error(e);
+        showErr('Could not save invoice: ' + (e.message || e));
+      } finally { v20Busy = false; }
+    }
+
+    function v20InvoiceSheetHtml(inv) {
+      const items = Array.isArray(inv.line_items) ? inv.line_items : [];
+      const balance = Math.max(0, v20Round(v20Num(inv.total) - v20Num(inv.amount_paid)));
+      return '<div id="v20-print-sheet" class="bg-white text-stone-900 p-5 rounded-xl space-y-4 text-sm">' +
+        '<div class="flex justify-between items-start gap-3 border-b border-stone-300 pb-3">' +
+          '<div class="flex items-start gap-3">' +
+            '<img src="logo.png" alt="Oak & Iron" class="h-14 w-auto object-contain" />' +
+            '<div><div class="font-black text-base text-stone-900">' + v20Esc(V20_BIZ.name) + '</div>' +
+            '<div class="text-xs text-stone-600">' + v20Esc(V20_BIZ.address) + '</div>' +
+            '<div class="text-xs text-stone-600">' + v20Esc(V20_BIZ.phone) + ' • ' + v20Esc(V20_BIZ.email) + '</div>' +
+            '<div class="text-xs text-stone-600">' + v20Esc(V20_BIZ.web) + '</div></div>' +
+          '</div>' +
+          '<div class="text-right shrink-0"><div class="text-xs uppercase tracking-wide text-stone-500">Invoice</div>' +
+          '<div class="text-xl font-black">#' + v20Esc(inv.invoice_number) + '</div>' +
+          '<div class="text-xs font-bold ' + (inv.status === 'Paid' ? 'text-green-700' : inv.status === 'Overdue' ? 'text-red-700' : 'text-stone-700') + '">' + v20Esc(inv.status) + '</div></div>' +
+        '</div>' +
+        '<div class="grid grid-cols-2 gap-3 text-xs">' +
+          '<div><div class="font-bold text-stone-500 uppercase">Bill To</div>' +
+          '<div class="font-bold text-sm text-stone-900">' + v20Esc(inv.customer_name) + '</div>' +
+          (inv.customer_address ? '<div>' + v20Esc(inv.customer_address) + '</div>' : '') +
+          (inv.customer_phone ? '<div>' + v20Esc(inv.customer_phone) + '</div>' : '') +
+          (inv.customer_email ? '<div>' + v20Esc(inv.customer_email) + '</div>' : '') + '</div>' +
+          '<div class="text-right"><div><span class="text-stone-500">Issue Date:</span> <b>' + v20DateText(inv.issue_date) + '</b></div>' +
+          (inv.due_date ? '<div><span class="text-stone-500">Due Date:</span> <b>' + v20DateText(inv.due_date) + '</b></div>' : '') +
+          (inv.paid_date ? '<div><span class="text-stone-500">Paid Date:</span> <b>' + v20DateText(inv.paid_date) + '</b></div>' : '') + '</div>' +
+        '</div>' +
+        '<table class="w-full text-xs border-collapse"><thead><tr class="border-b border-stone-300 text-stone-600 text-left">' +
+          '<th class="py-1.5">Description</th><th class="py-1.5 text-right">Qty</th><th class="py-1.5 text-right">Rate</th><th class="py-1.5 text-right">Amount</th>' +
+        '</tr></thead><tbody>' +
+        items.map(it => '<tr class="border-b border-stone-200"><td class="py-1.5 pr-2">' + v20Esc(it.description) + '</td><td class="py-1.5 text-right">' + v20Esc(it.qty) + '</td><td class="py-1.5 text-right">' + v20Money(it.rate) + '</td><td class="py-1.5 text-right font-semibold">' + v20Money(it.amount) + '</td></tr>').join('') +
+        '</tbody></table>' +
+        '<div class="flex justify-end"><div class="w-56 space-y-1 text-xs">' +
+          '<div class="flex justify-between"><span>Subtotal</span><span>' + v20Money(inv.subtotal) + '</span></div>' +
+          (v20Num(inv.tax_amount) > 0 ? '<div class="flex justify-between"><span>Tax</span><span>' + v20Money(inv.tax_amount) + '</span></div>' : '') +
+          '<div class="flex justify-between font-black text-base border-t border-stone-300 pt-1"><span>Total</span><span>' + v20Money(inv.total) + '</span></div>' +
+          (v20Num(inv.amount_paid) > 0 ? '<div class="flex justify-between text-green-700"><span>Paid</span><span>-' + v20Money(inv.amount_paid) + '</span></div>' : '') +
+          '<div class="flex justify-between font-bold text-sm"><span>Balance Due</span><span>' + v20Money(balance) + '</span></div>' +
+        '</div></div>' +
+        (inv.pay_url ? '<div class="pt-2 border-t border-stone-200 text-xs"><b>Pay online:</b> <a href="' + v20Esc(inv.pay_url) + '" target="_blank" rel="noopener noreferrer" class="underline text-green-800 break-all">' + v20Esc(inv.pay_url) + '</a></div>' : '') +
+        (inv.notes ? '<div class="pt-2 border-t border-stone-200 text-xs text-stone-600 whitespace-pre-wrap">' + v20Esc(inv.notes) + '</div>' : '') +
+        '<div class="text-center text-[11px] text-stone-500 pt-2">Thank you for choosing Oak &amp; Iron Site &amp; Supply!</div>' +
+      '</div>';
+    }
+
+    function v20ViewInvoice(id) {
+      const inv = v20Invoices.find(x => String(x.id) === String(id));
+      if (!inv) return;
+      let modal = document.getElementById('v20-invoice-modal');
+      if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'v20-invoice-modal';
+        modal.className = 'fixed inset-0 bg-black/80 flex items-center justify-center p-3 z-50 overflow-y-auto';
+        document.body.appendChild(modal);
+      }
+      modal.classList.remove('hidden');
+      const pubUrl = v20PublicInvoiceUrl(inv.public_token);
+      const balance = Math.max(0, v20Round(v20Num(inv.total) - v20Num(inv.amount_paid)));
+      const msgBody = 'Hi ' + (inv.customer_name || 'there') + ', here is your Oak & Iron invoice #' + inv.invoice_number + ' for ' + v20Money(inv.total) +
+        (inv.due_date ? ' (due ' + v20DateText(inv.due_date) + ')' : '') + ': ' + pubUrl +
+        (inv.pay_url ? ' Pay online: ' + inv.pay_url : '') + ' — Oak & Iron';
+      const mailHref = 'mailto:' + encodeURIComponent(inv.customer_email || '').replace(/%40/g, '@') +
+        '?subject=' + encodeURIComponent('Invoice #' + inv.invoice_number + ' — Oak & Iron Site & Supply') +
+        '&body=' + encodeURIComponent(msgBody);
+      modal.innerHTML =
+        '<div class="bg-[#1A2018] p-3 rounded-2xl border border-[#3B5030] w-full max-w-2xl max-h-[94vh] overflow-y-auto space-y-3" data-v20-inv-view="' + v20Esc(inv.id) + '">' +
+          '<div class="flex flex-wrap justify-between items-center gap-2 v20-no-print">' +
+            '<div class="font-bold text-white">Invoice #' + v20Esc(inv.invoice_number) + '</div>' +
+            '<div class="flex flex-wrap gap-2">' +
+              '<button type="button" data-v20-inv-text="' + v20Esc(inv.id) + '" class="px-3 py-1.5 rounded bg-[#4A633C] text-white text-xs font-bold">Text to customer</button>' +
+              '<a href="' + v20Esc(mailHref) + '" class="px-3 py-1.5 rounded border border-[#4A633C] text-[#A3C78C] text-xs font-bold">Email</a>' +
+              '<button type="button" onclick="window.print()" class="px-3 py-1.5 rounded border border-[#3B5030] text-xs">Print / Save PDF</button>' +
+              '<button type="button" data-v20-inv-copy="' + v20Esc(inv.id) + '" class="px-3 py-1.5 rounded border border-[#3B5030] text-xs">Copy Link</button>' +
+              '<button type="button" data-v20-inv-edit="' + v20Esc(inv.id) + '" class="px-3 py-1.5 rounded border border-[#3B5030] text-xs">Edit</button>' +
+              '<button type="button" onclick="v20CloseInvoiceModal()" class="px-2 py-1 text-stone-400 text-lg leading-none">&times;</button>' +
+            '</div>' +
+          '</div>' +
+          (inv.status !== 'Paid' ?
+            '<div class="bg-[#0F1410] p-3 rounded-xl border border-[#3B5030] space-y-2 v20-no-print" data-v20-pay-box>' +
+              '<div class="text-xs font-bold text-[#A3C78C]">Record Payment / Mark Paid</div>' +
+              '<div class="grid grid-cols-3 gap-2">' +
+                '<input id="v20-pay-amt" type="number" step="0.01" value="' + balance.toFixed(2) + '" aria-label="Amount paid" class="' + V20_INP + '" />' +
+                '<select id="v20-pay-method" aria-label="Payment method" class="' + V20_INP + '">' + V20_PAY_METHODS.map(m => '<option>' + (m || 'Method...') + '</option>').join('') + '</select>' +
+                '<input id="v20-pay-date" type="date" value="' + v20Today() + '" aria-label="Paid date" class="' + V20_INP + '" />' +
+              '</div>' +
+              '<button type="button" data-v20-inv-markpaid="' + v20Esc(inv.id) + '" class="w-full py-2 rounded bg-[#4A633C] text-white text-xs font-bold">Mark Paid</button>' +
+            '</div>' : '') +
+          v20InvoiceSheetHtml(inv) +
+        '</div>';
+    }
+
+    async function v20MarkInvoicePaid(id) {
+      if (v20Busy) return;
+      const inv = v20Invoices.find(x => String(x.id) === String(id));
+      if (!inv) return;
+      const amt = v20Round(v20Num(document.getElementById('v20-pay-amt').value));
+      const methodRaw = document.getElementById('v20-pay-method').value;
+      const method = methodRaw === 'Method...' ? '' : methodRaw;
+      const paidDate = document.getElementById('v20-pay-date').value || v20Today();
+      const newPaid = v20Round(v20Num(inv.amount_paid) + amt);
+      const newStatus = newPaid >= v20Num(inv.total) ? 'Paid' : 'Partial';
+      v20Busy = true;
+      try {
+        const { error } = await sb.from('oak_invoices').update({
+          amount_paid: newPaid,
+          status: newStatus,
+          paid_date: paidDate,
+          payment_method: method || inv.payment_method || '',
+          updated_at: new Date().toISOString()
+        }).eq('id', inv.id).select();
+        if (error) throw error;
+        // Update linked job's payment status
+        if (inv.job_kind === 'dumpster' && inv.job_ref) {
+          const j = (state.jobs || []).find(x => String(x.id) === String(inv.job_ref));
+          if (j) {
+            j.paymentStatus = newStatus;
+            feesStore[j.id] = Object.assign({}, feesStore[j.id] || {}, { paymentStatus: newStatus });
+            saveFees();
+            save();
+            renderJobs();
+            renderCompleted();
+          }
+        } else if (inv.job_kind === 'junk' && inv.job_ref) {
+          await sb.from('oak_junk_removal_jobs').update({
+            payment_status: newStatus,
+            amount_paid: newPaid,
+            updated_at: new Date().toISOString()
+          }).eq('id', inv.job_ref);
+          if (typeof loadJunkJobs === 'function') await loadJunkJobs();
+        } else if (inv.job_kind === 'firewood' && inv.job_ref) {
+          await sb.from('oak_firewood_sales').update({
+            payment_status: newStatus,
+            amount_paid: newPaid,
+            payment_method: method || undefined,
+            updated_at: new Date().toISOString()
+          }).eq('id', inv.job_ref);
+          if (window.__oakFirewood && window.__oakFirewood.refresh) window.__oakFirewood.refresh();
+        }
+        await v20LoadAll();
+        v20ViewInvoice(inv.id);
+        v20Toast('Invoice #' + inv.invoice_number + ' marked ' + newStatus);
+      } catch (e) {
+        console.error(e);
+        alert('Could not record payment: ' + (e.message || e));
+      } finally { v20Busy = false; }
+    }
+
+    async function v20DeleteInvoice(id) {
+      if (!confirm('Delete this invoice?')) return;
+      const { error } = await sb.from('oak_invoices').delete().eq('id', id);
+      if (error) { alert('Could not delete invoice: ' + (error.message || error)); return; }
+      await v20LoadAll();
+    }
+
+    function v20RenderInvoicesTab() {
+      const host = document.getElementById('v20-invoices-body');
+      if (!host) return;
+      const filtered = v20Invoices.filter(inv => !v20InvFilter.status || inv.status === v20InvFilter.status);
+      const unpaidTotal = v20Invoices.filter(i => i.status !== 'Paid').reduce((s, i) => s + Math.max(0, v20Num(i.total) - v20Num(i.amount_paid)), 0);
+      host.innerHTML =
+        '<div class="flex flex-wrap justify-between items-center gap-2">' +
+          '<div class="text-xs text-stone-400">Next invoice #: <b class="text-white">' + v20NextInvoiceNumber() + '</b> • Unpaid: <b class="text-[#A3C78C]">' + v20Money(unpaidTotal) + '</b></div>' +
+          '<button type="button" onclick="v20OpenInvoiceForm(v20JobToInvoiceDraft(null, null))" class="px-3 py-2 rounded bg-[#4A633C] text-white text-xs font-bold">+ New Blank Invoice</button>' +
+        '</div>' +
+        '<div class="flex gap-2 flex-wrap text-xs">' +
+          ['', 'Draft', 'Sent', 'Paid', 'Partial', 'Overdue'].map(st =>
+            '<button type="button" data-v20-inv-filter="' + st + '" class="px-3 py-1 rounded border border-[#3B5030] ' + (v20InvFilter.status === st ? 'bg-[#4A633C] text-white' : '') + '">' + (st || 'All') + '</button>'
+          ).join('') +
+        '</div>' +
+        '<div class="space-y-2">' + (filtered.length ? filtered.map(inv => {
+          const bal = Math.max(0, v20Round(v20Num(inv.total) - v20Num(inv.amount_paid)));
+          const pill = inv.status === 'Paid' ? 'bg-green-900/50 text-green-300' : inv.status === 'Overdue' ? 'bg-red-900/50 text-red-300' : 'bg-[#232B21] text-stone-200';
+          return '<div class="bg-[#1A2018] p-3 rounded-xl border border-[#3B5030] text-sm space-y-2" data-v20-invoice-card="' + v20Esc(inv.id) + '">' +
+            '<div class="flex justify-between items-start gap-2">' +
+              '<div class="min-w-0"><div class="font-bold">#' + v20Esc(inv.invoice_number) + ' • ' + v20Esc(inv.customer_name) + '</div>' +
+              '<div class="text-xs text-stone-400">Issued ' + v20DateText(inv.issue_date) + (inv.due_date ? ' • Due ' + v20DateText(inv.due_date) : '') + '</div></div>' +
+              '<div class="text-right shrink-0"><div class="font-black text-[#A3C78C]">' + v20Money(inv.total) + '</div>' +
+              '<span class="px-2 py-0.5 rounded text-xs ' + pill + '">' + v20Esc(inv.status) + (bal > 0 && inv.status !== 'Paid' ? ' • owes ' + v20Money(bal) : '') + '</span></div>' +
+            '</div>' +
+            '<div class="flex flex-wrap gap-2 text-xs">' +
+              '<button type="button" onclick="v20ViewInvoice(\'' + v20Esc(inv.id) + '\')" class="px-3 py-1 rounded bg-[#4A633C] text-white font-bold">View / Share</button>' +
+              '<button type="button" data-v20-inv-edit="' + v20Esc(inv.id) + '" class="px-3 py-1 rounded border border-[#3B5030]">Edit</button>' +
+              '<button type="button" onclick="v20DeleteInvoice(\'' + v20Esc(inv.id) + '\')" class="px-3 py-1 rounded border border-red-800 text-red-300">Delete</button>' +
+            '</div>' +
+          '</div>';
+        }).join('') : '<p class="text-stone-500 text-sm">No invoices yet. Tap "Invoice" on any job card or create one above.</p>') + '</div>';
+    }
+
+    // ===== 3. Expenses & Profit =====
+    function v20JobOptionsHtml(selectedVal) {
+      let opts = '<option value="">Not linked to a specific job</option>';
+      (state.jobs || []).forEach(j => {
+        const val = 'dumpster:' + j.id;
+        opts += '<option value="' + v20Esc(val) + '"' + (selectedVal === val ? ' selected' : '') + '>Dumpster: ' + v20Esc(j.name) + ' (' + v20Esc(j.date || '') + ')</option>';
+      });
+      (typeof junkJobs !== 'undefined' ? junkJobs : []).forEach(j => {
+        const val = 'junk:' + j.id;
+        opts += '<option value="' + v20Esc(val) + '"' + (selectedVal === val ? ' selected' : '') + '>Junk: ' + v20Esc(junkName(j)) + ' (' + v20Esc(j.job_date || '') + ')</option>';
+      });
+      (typeof oakFwSales === 'function' ? oakFwSales() : []).forEach(s => {
+        const val = 'firewood:' + s.id;
+        opts += '<option value="' + v20Esc(val) + '"' + (selectedVal === val ? ' selected' : '') + '>Firewood: ' + v20Esc(s.customer_name || 'Sale') + ' (' + v20Esc(s.sale_date || '') + ')</option>';
+      });
+      return opts;
+    }
+    async function v20SignedExpenseReceipt(path) {
+      if (!path || !sb) return null;
+      const c = v20ReceiptUrlCache[path];
+      if (c && c.exp > Date.now()) return c.url;
+      try {
+        const { data, error } = await sb.storage.from(V20_EXPENSE_BUCKET).createSignedUrl(path, 60 * 60 * 12);
+        if (error || !data || !data.signedUrl) return null;
+        v20ReceiptUrlCache[path] = { url: data.signedUrl, exp: Date.now() + 11 * 3600 * 1000 };
+        return data.signedUrl;
+      } catch (e) { return null; }
+    }
+    async function v20ViewExpenseReceipt(path) {
+      const url = await v20SignedExpenseReceipt(path);
+      if (!url) { v20Toast('Could not open receipt photo.', true); return; }
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+    async function v20SaveExpense() {
+      if (v20Busy) return;
+      const errEl = document.getElementById('v20-exp-err');
+      const showErr = m => { errEl.textContent = m; errEl.classList.remove('hidden'); };
+      const date = document.getElementById('v20-exp-date').value || v20Today();
+      const category = document.getElementById('v20-exp-cat').value;
+      const vendor = document.getElementById('v20-exp-vendor').value.trim();
+      const amtRaw = document.getElementById('v20-exp-amount').value.trim();
+      const amount = Number(amtRaw);
+      if (amtRaw === '' || !Number.isFinite(amount) || amount < 0) return showErr('Enter a valid amount.');
+      const method = document.getElementById('v20-exp-method').value;
+      const notes = document.getElementById('v20-exp-notes').value.trim();
+      const jobVal = document.getElementById('v20-exp-job').value;
+      let job_kind = null, job_ref = null;
+      if (jobVal && jobVal.includes(':')) {
+        const i = jobVal.indexOf(':');
+        job_kind = jobVal.slice(0, i);
+        job_ref = jobVal.slice(i + 1);
+      }
+      const existing = v20ExpEditing ? v20Expenses.find(e => String(e.id) === String(v20ExpEditing)) : null;
+      let receipt_path = existing ? (existing.receipt_path || null) : null;
+      v20Busy = true;
+      try {
+        const fileInput = document.getElementById('v20-exp-file');
+        const file = fileInput && fileInput.files && fileInput.files[0];
+        if (file) {
+          let blob = file;
+          try {
+            if (typeof compressImage === 'function' && typeof dataUrlToBlob === 'function') {
+              const dataUrl = await compressImage(file, 1400, 0.8);
+              blob = dataUrlToBlob(dataUrl);
+            }
+          } catch (ce) { console.error('Receipt compress fallback', ce); }
+          const path = 'expense-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '.jpg';
+          const { error: upErr } = await sb.storage.from(V20_EXPENSE_BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+          if (upErr) throw upErr;
+          receipt_path = path;
+        }
+        const row = {
+          expense_date: date,
+          category,
+          vendor,
+          amount: v20Round(amount),
+          payment_method: method,
+          notes,
+          job_kind,
+          job_ref,
+          receipt_path,
+          updated_at: new Date().toISOString()
+        };
+        const q = v20ExpEditing
+          ? sb.from('oak_expenses').update(row).eq('id', v20ExpEditing)
+          : sb.from('oak_expenses').insert([row]);
+        const { data, error } = await q.select();
+        if (error) throw error;
+        if (!data || !data.length) throw new Error('Expense was not saved.');
+        v20ExpEditing = null;
+        await v20LoadAll();
+        v20Toast('Expense saved');
+      } catch (e) {
+        console.error(e);
+        showErr('Could not save expense: ' + (e.message || e));
+      } finally { v20Busy = false; }
+    }
+    async function v20DeleteExpense(id) {
+      if (!confirm('Delete this expense?')) return;
+      const ex = v20Expenses.find(e => String(e.id) === String(id));
+      const { error } = await sb.from('oak_expenses').delete().eq('id', id);
+      if (error) { alert('Could not delete expense: ' + (error.message || error)); return; }
+      if (ex && ex.receipt_path) sb.storage.from(V20_EXPENSE_BUCKET).remove([ex.receipt_path]).then(() => {}, () => {});
+      await v20LoadAll();
+    }
+    function v20EditExpense(id) {
+      v20ExpEditing = id;
+      v20RenderExpensesTab();
+      const form = document.getElementById('v20-exp-form');
+      if (form) form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    function v20RenderExpensesTab() {
+      const host = document.getElementById('v20-expenses-body');
+      if (!host) return;
+      const ex = v20ExpEditing ? v20Expenses.find(e => String(e.id) === String(v20ExpEditing)) : null;
+      const months = Array.from(new Set(v20Expenses.map(e => String(e.expense_date || '').slice(0, 7)).filter(Boolean))).sort().reverse();
+      const filtered = v20Expenses.filter(e =>
+        (!v20ExpFilter.month || String(e.expense_date || '').slice(0, 7) === v20ExpFilter.month) &&
+        (!v20ExpFilter.category || e.category === v20ExpFilter.category)
+      );
+      const total = filtered.reduce((s, e) => s + v20Num(e.amount), 0);
+      const jobSel = ex && ex.job_kind && ex.job_ref ? ex.job_kind + ':' + ex.job_ref : '';
+      host.innerHTML =
+        '<div id="v20-exp-form" class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-2">' +
+          '<div class="font-bold text-sm">' + (ex ? 'Edit Expense' : 'Add Expense') + '</div>' +
+          '<div class="grid grid-cols-2 gap-2">' +
+            '<label class="text-xs text-stone-400">Date<input id="v20-exp-date" type="date" value="' + v20Esc(ex ? ex.expense_date : v20Today()) + '" class="' + V20_INP + ' mt-1" /></label>' +
+            '<label class="text-xs text-stone-400">Category<select id="v20-exp-cat" class="' + V20_INP + ' mt-1">' +
+              V20_EXPENSE_CATS.map(c => '<option' + (ex && ex.category === c ? ' selected' : '') + '>' + v20Esc(c) + '</option>').join('') +
+            '</select></label>' +
+            '<label class="text-xs text-stone-400">Vendor<input id="v20-exp-vendor" value="' + v20Esc(ex ? ex.vendor : '') + '" placeholder="Sheetz, Landfill, etc." class="' + V20_INP + ' mt-1" /></label>' +
+            '<label class="text-xs text-stone-400">Amount ($)<input id="v20-exp-amount" type="number" step="0.01" min="0" inputmode="decimal" value="' + v20Esc(ex ? ex.amount : '') + '" placeholder="0.00" class="' + V20_INP + ' mt-1" /></label>' +
+            '<label class="text-xs text-stone-400">Payment method<select id="v20-exp-method" class="' + V20_INP + ' mt-1">' +
+              V20_PAY_METHODS.map(m => '<option value="' + v20Esc(m) + '"' + (ex && ex.payment_method === m ? ' selected' : '') + '>' + (m || 'Select...') + '</option>').join('') +
+            '</select></label>' +
+            '<label class="text-xs text-stone-400">Receipt photo<input id="v20-exp-file" type="file" accept="image/*" class="' + V20_INP + ' mt-1 text-xs" /></label>' +
+          '</div>' +
+          '<label class="block text-xs text-stone-400">Link to job (optional)<select id="v20-exp-job" class="' + V20_INP + ' mt-1">' + v20JobOptionsHtml(jobSel) + '</select></label>' +
+          '<label class="block text-xs text-stone-400">Notes<textarea id="v20-exp-notes" rows="2" class="' + V20_INP + ' mt-1">' + v20Esc(ex ? ex.notes : '') + '</textarea></label>' +
+          '<p id="v20-exp-err" class="hidden text-xs text-red-400"></p>' +
+          '<div class="flex gap-2"><button type="button" id="v20-exp-save" onclick="v20SaveExpense()" class="flex-1 py-2 rounded bg-[#4A633C] text-white font-bold text-sm">' + (ex ? 'Update Expense' : 'Save Expense') + '</button>' +
+          (ex ? '<button type="button" onclick="v20ExpEditing=null;v20RenderExpensesTab()" class="px-4 py-2 rounded border border-[#3B5030] text-sm">Cancel</button>' : '') + '</div>' +
+        '</div>' +
+        '<div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-2">' +
+          '<div class="flex justify-between items-center"><div class="font-bold text-sm">Expenses</div><div class="font-black text-[#A3C78C]" data-v20-exp-total>' + v20Money(total) + '</div></div>' +
+          '<div class="grid grid-cols-2 gap-2">' +
+            '<select id="v20-exp-fmonth" aria-label="Filter expenses by month" class="' + V20_INP + '"><option value="">All months</option>' + months.map(m => '<option' + (v20ExpFilter.month === m ? ' selected' : '') + '>' + m + '</option>').join('') + '</select>' +
+            '<select id="v20-exp-fcat" aria-label="Filter expenses by category" class="' + V20_INP + '"><option value="">All categories</option>' + V20_EXPENSE_CATS.map(c => '<option' + (v20ExpFilter.category === c ? ' selected' : '') + '>' + v20Esc(c) + '</option>').join('') + '</select>' +
+          '</div>' +
+          '<div class="space-y-2">' + (filtered.length ? filtered.map(e =>
+            '<div class="bg-[#0F1410] p-3 rounded-lg border border-[#3B5030] text-xs space-y-1" data-v20-exp-row="' + v20Esc(e.id) + '">' +
+              '<div class="flex justify-between gap-2"><div><span class="font-bold text-sm text-white">' + v20Esc(e.category) + '</span>' + (e.vendor ? ' • ' + v20Esc(e.vendor) : '') +
+              '<div class="text-stone-400">' + v20DateText(e.expense_date) + (e.payment_method ? ' • ' + v20Esc(e.payment_method) : '') + '</div></div>' +
+              '<div class="font-black text-sm text-red-300 shrink-0">' + v20Money(e.amount) + '</div></div>' +
+              (e.notes ? '<div class="text-stone-400 whitespace-pre-wrap">' + v20Esc(e.notes) + '</div>' : '') +
+              '<div class="flex flex-wrap gap-3 pt-1">' +
+                (e.receipt_path ? '<button type="button" onclick="v20ViewExpenseReceipt(\'' + v20Esc(e.receipt_path) + '\')" class="underline text-[#A3C78C]">View Receipt</button>' : '') +
+                '<button type="button" onclick="v20EditExpense(\'' + v20Esc(e.id) + '\')" class="underline text-[#A3C78C]">Edit</button>' +
+                '<button type="button" onclick="v20DeleteExpense(\'' + v20Esc(e.id) + '\')" class="underline text-red-300">Delete</button>' +
+              '</div>' +
+            '</div>'
+          ).join('') : '<p class="text-xs text-stone-500">No expenses logged yet.</p>') + '</div>' +
+        '</div>';
+    }
+
+    // ===== Expenses & Profit in Reports + Non-double-counting Landfill in $/hr =====
+    function v20ExpensesForPeriod(mode, month, year) {
+      const rows = v20Expenses.filter(e => reportInPeriod(String(e.expense_date || '').slice(0, 10), mode, month, year));
+      const total = v20Round(rows.reduce((s, e) => s + v20Num(e.amount), 0));
+      const byCat = {};
+      let landfillActual = 0;
+      rows.forEach(e => {
+        const amt = v20Num(e.amount);
+        byCat[e.category] = v20Round((byCat[e.category] || 0) + amt);
+        if (e.category === 'Landfill/tipping') landfillActual = v20Round(landfillActual + amt);
+      });
+      return { rows, total, byCat, landfillActual };
+    }
+
+    // Enhance ttHoursReport and ttReportBlock so actual landfill expenses replace the $59.50/ton estimate when present.
+    window.ttHoursReport = ttHoursReport = function(mode, month, year) {
+      const inPeriod = e => reportInPeriod(String(e.entry_date || '').slice(0, 10), mode, month, year);
+      const rows = ttEntries.filter(inPeriod);
+      const mins = { Dumpster: 0, 'Junk Removal': 0, Firewood: 0, 'Other Work': 0, Keith: 0, Haylie: 0, total: 0 };
+      rows.forEach(e => {
+        const m = ttMinutesOf(e);
+        mins.total += m;
+        if (mins[e.work_type] != null) mins[e.work_type] += m;
+        if (mins[e.person] != null) mins[e.person] += m;
+      });
+      const d = reportData(mode, month, year);
+      const dump = (state.jobs || []).filter(j => !isCancelledJob(j) && reportInPeriod(reportDumpsterDate(j), mode, month, year));
+      const junk = junkActive().filter(j => reportInPeriod(String(j.job_date || '').slice(0, 10), mode, month, year));
+      const dumpLbs = dump.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
+      const junkLbs = junk.reduce((s, j) => s + (parseInt(j.weight_lbs) || 0), 0);
+      const exp = v20ExpensesForPeriod(mode, month, year);
+      const rate = v20LandfillRate();
+      const useActual = exp.landfillActual > 0;
+      let landfill, dumpLand, junkLand;
+      if (useActual) {
+        landfill = exp.landfillActual;
+        const totalLbs = dumpLbs + junkLbs;
+        if (totalLbs > 0) {
+          dumpLand = v20Round(landfill * (dumpLbs / totalLbs));
+          junkLand = v20Round(landfill - dumpLand);
+        } else {
+          dumpLand = landfill;
+          junkLand = 0;
+        }
+      } else {
+        dumpLand = dumpLbs / 2000 * rate;
+        junkLand = junkLbs / 2000 * rate;
+        landfill = (d.lbs / 2000) * rate;
+      }
+      return {
+        mins,
+        sales: d.total,
+        landfill,
+        useActualLandfill: useActual,
+        landfillRate: rate,
+        tons: d.lbs / 2000,
+        net: d.total - landfill,
+        dumpNet: d.dumpSales - dumpLand,
+        junkNet: d.junkSales - junkLand,
+        fwNet: d.fwSales,
+        dumpLand,
+        junkLand
+      };
+    };
+
+    window.ttReportBlock = ttReportBlock = function(mode, month, year) {
+      const h = ttHoursReport(mode, month, year);
+      const rate = h.landfillRate.toFixed(2);
+      const row = (name, minutes, net, showRate) =>
+        '<div class="flex justify-between gap-3 py-1 border-b border-[#232B21] text-sm"><span class="text-stone-300">' + name + '</span>' +
+        '<span class="text-right"><b>' + ttHours(minutes) + '</b>' + (showRate ? ' <span class="text-[#A3C78C]">' + ttRate(net, minutes) + '</span>' : '') + '</span></div>';
+      const landNote = h.useActualLandfill
+        ? 'using actual logged landfill expenses (' + ttMoney(h.landfill) + ' — not double-counted with the $' + rate + '/ton estimate)'
+        : 'after landfill at $' + rate + '/ton (estimated). Landfill cost: ' + ttMoney(h.landfill) + ' (' + h.tons.toFixed(2) + ' tons)';
+      return '<div class="bg-[#0F1410] p-3 rounded-lg border border-[#3B5030] space-y-1" data-tt-report>' +
+        '<div class="text-xs font-bold text-stone-200">Hours Worked</div>' +
+        (ttError ? '<div class="text-xs text-red-400">' + ttEsc(ttError) + '</div>' : '') +
+        '<div class="flex justify-between gap-3 py-1"><span class="font-bold">Total hours</span><span class="font-black text-[#A3C78C]" data-tt-hours-total>' + ttHours(h.mins.total) + '</span></div>' +
+        row('Keith', h.mins.Keith, 0, false) +
+        row('Haylie', h.mins.Haylie, 0, false) +
+        row('Dumpster', h.mins.Dumpster, h.dumpNet, true) +
+        row('Junk Removal', h.mins['Junk Removal'], h.junkNet, true) +
+        row('Firewood', h.mins.Firewood, h.fwNet, true) +
+        row('Other Work', h.mins['Other Work'], 0, false) +
+        '<div class="flex justify-between gap-3 pt-2 text-sm"><span class="font-bold">Earnings per hour</span><span class="font-black text-[#A3C78C]" data-tt-eph>' + ttRate(h.net, h.mins.total) + '</span></div>' +
+        '<div class="text-xs text-stone-500">' + landNote + '. Sales minus landfill: ' + ttMoney(h.net) + '. Other Work hours count in the overall rate and have no sales of their own. Running timers count up to now.</div>' +
+      '</div>';
+    };
+
+    function v20ExpensesReportBlock(mode, month, year) {
+      const d = reportData(mode, month, year);
+      const exp = v20ExpensesForPeriod(mode, month, year);
+      const profit = v20Round(d.total - exp.total);
+      const cats = Object.keys(exp.byCat).sort((a, b) => exp.byCat[b] - exp.byCat[a]);
+      return '<div class="bg-[#0F1410] p-3 rounded-lg border border-[#3B5030] space-y-1" data-v20-profit-report>' +
+        '<div class="text-xs font-bold text-stone-200">Expenses &amp; Profit</div>' +
+        '<div class="flex justify-between gap-3 py-1 border-b border-[#232B21] text-sm"><span class="text-stone-300">Total Expenses</span><span class="font-bold text-red-300" data-v20-report-expenses>' + v20Money(exp.total) + '</span></div>' +
+        '<div class="flex justify-between gap-3 py-1 border-b border-[#232B21] text-sm"><span class="font-bold">Profit (Sales − Expenses)</span><span class="font-black ' + (profit >= 0 ? 'text-[#A3C78C]' : 'text-red-400') + '" data-v20-report-profit>' + v20Money(profit) + '</span></div>' +
+        (cats.length ? '<div class="pt-1 space-y-0.5">' + cats.map(c =>
+          '<div class="flex justify-between text-xs text-stone-400"><span>' + v20Esc(c) + '</span><span>' + v20Money(exp.byCat[c]) + '</span></div>'
+        ).join('') + '</div>' : '<div class="text-xs text-stone-500">No expenses logged in this period.</div>') +
+      '</div>';
+    }
+
+    const v20OrigTtPatchReports = ttPatchReports;
+    window.ttPatchReports = ttPatchReports = function() {
+      v20OrigTtPatchReports();
+      const host = document.getElementById('period-reports');
+      if (!host) return;
+      const summary = host.querySelector('[data-period-summary]');
+      if (summary && !summary.querySelector('[data-v20-profit-report]')) {
+        summary.insertAdjacentHTML('beforeend', v20ExpensesReportBlock(reportMode, reportMonth, reportYear));
+      }
+      const table = host.querySelector('[data-report-table]');
+      if (table && !table.querySelector('[data-v20-exp-col]')) {
+        const head = table.querySelector('thead tr');
+        if (head) head.insertAdjacentHTML('beforeend', '<th class="py-1 pr-2 text-right" data-v20-exp-col>Expenses</th><th class="py-1 pr-2 text-right">Profit</th>');
+        table.querySelectorAll('tbody tr[data-report-month]').forEach(tr => {
+          const key = tr.getAttribute('data-report-month');
+          const d = reportData('month', key, key.slice(0, 4));
+          const exp = v20ExpensesForPeriod('month', key, key.slice(0, 4));
+          const prof = v20Round(d.total - exp.total);
+          tr.insertAdjacentHTML('beforeend', '<td class="py-1 pr-2 text-right" data-v20-month-exp>' + v20Money(exp.total) + '</td><td class="py-1 pr-2 text-right" data-v20-month-profit>' + v20Money(prof) + '</td>');
+        });
+        const total = table.querySelector('[data-report-year-total]');
+        if (total) {
+          const d = reportData('year', reportMonth, reportYear);
+          const exp = v20ExpensesForPeriod('year', reportMonth, reportYear);
+          const prof = v20Round(d.total - exp.total);
+          total.insertAdjacentHTML('beforeend', '<td class="py-1 pr-2 text-right">' + v20Money(exp.total) + '</td><td class="py-1 pr-2 text-right">' + v20Money(prof) + '</td>');
+        }
+      }
+    };
+
+    // ===== 4. Calendar =====
+    function v20CollectEvents() {
+      const evs = [];
+      (state.jobs || []).forEach(j => {
+        if (isCancelledJob(j)) return;
+        const bin = j.bin && j.bin !== '—' ? j.bin : '';
+        if (j.date) {
+          const isSwap = /\bswap\b/i.test((j.notes || '') + ' ' + (j.recurringNotes || ''));
+          evs.push({
+            date: String(j.date).slice(0, 10),
+            type: isSwap ? 'swap' : 'delivery',
+            label: isSwap ? 'Swap' : 'Delivery',
+            title: j.name || 'Dumpster',
+            address: j.address || '',
+            phone: j.phone || '',
+            bin,
+            kind: 'dumpster',
+            ref: String(j.id),
+            notes: j.notes || ''
+          });
+        }
+        if (j.pickupDate) {
+          evs.push({
+            date: String(j.pickupDate).slice(0, 10),
+            type: 'pickup',
+            label: 'Pickup',
+            title: j.name || 'Dumpster',
+            address: j.address || '',
+            phone: j.phone || '',
+            bin,
+            kind: 'dumpster',
+            ref: String(j.id),
+            notes: j.notes || ''
+          });
+        }
+      });
+      (typeof junkJobs !== 'undefined' ? junkJobs : []).forEach(j => {
+        if (junkCancelled(j)) return;
+        if (!j.job_date) return;
+        evs.push({
+          date: String(j.job_date).slice(0, 10),
+          type: 'junk',
+          label: 'Junk',
+          title: junkName(j),
+          address: j.address || '',
+          phone: j.phone || '',
+          bin: '',
+          kind: 'junk',
+          ref: String(j.id),
+          notes: j.notes || j.description || ''
+        });
+      });
+      (typeof oakFwSales === 'function' ? oakFwSales() : []).forEach(s => {
+        if (s.fulfillment !== 'Delivery') return;
+        const dt = String(s.delivery_date || s.sale_date || '').slice(0, 10);
+        if (!dt) return;
+        const c = s.customer_id ? (state.customers || []).find(x => String(x.id) === String(s.customer_id)) : null;
+        evs.push({
+          date: dt,
+          type: 'firewood',
+          label: 'Firewood',
+          title: (c && c.name) || s.customer_name || 'Firewood',
+          address: s.delivery_address || (c && customerFirstJobSite(c)) || '',
+          phone: (c && c.phone) || '',
+          bin: '',
+          kind: 'firewood',
+          ref: String(s.id),
+          notes: s.notes || ''
+        });
+      });
+      return evs;
+    }
+    const V20_EV_COLOR = {
+      delivery: 'bg-green-900/70 text-green-200 border-green-700',
+      pickup: 'bg-amber-900/70 text-amber-200 border-amber-700',
+      swap: 'bg-purple-900/70 text-purple-200 border-purple-700',
+      junk: 'bg-cyan-900/70 text-cyan-200 border-cyan-700',
+      firewood: 'bg-orange-900/70 text-orange-200 border-orange-700'
+    };
+    function v20OpenJobByRef(kind, ref) {
+      if (kind === 'dumpster') {
+        editJob(ref);
+      } else if (kind === 'junk') {
+        switchTab('junk');
+        openJunkForm(ref);
+      } else if (kind === 'firewood') {
+        switchTab('firewood');
+        setTimeout(() => {
+          const btn = document.querySelector('[data-fw-action="edit"][data-id="' + ref + '"]');
+          if (btn) btn.click();
+        }, 120);
+      }
+    }
+    function v20RenderCalendarTab() {
+      const host = document.getElementById('v20-calendar-body');
+      if (!host) return;
+      if (!v20CalAnchor) v20CalAnchor = v20Today();
+      const events = v20CollectEvents();
+      const byDate = {};
+      events.forEach(ev => { (byDate[ev.date] = byDate[ev.date] || []).push(ev); });
+      const parts = v20CalAnchor.split('-').map(Number);
+      const anchor = new Date(parts[0], parts[1] - 1, parts[2]);
+      const today = v20Today();
+      let days = [];
+      let title = '';
+      if (v20CalMode === 'week') {
+        const sun = new Date(anchor);
+        sun.setDate(anchor.getDate() - anchor.getDay());
+        for (let i = 0; i < 7; i++) {
+          const d = new Date(sun); d.setDate(sun.getDate() + i);
+          const ymd = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+          days.push({ ymd, label: d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }), inMonth: true });
+        }
+        title = days[0].label + ' – ' + days[6].label;
+      } else {
+        const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+        title = first.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+        const start = new Date(first); start.setDate(1 - first.getDay());
+        for (let i = 0; i < 42; i++) {
+          const d = new Date(start); d.setDate(start.getDate() + i);
+          const ymd = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+          days.push({ ymd, dayNum: d.getDate(), inMonth: d.getMonth() === anchor.getMonth() });
+        }
+      }
+      const evBtn = ev =>
+        '<button type="button" data-v20-open-kind="' + ev.kind + '" data-v20-open-ref="' + v20Esc(ev.ref) + '" class="block w-full text-left px-1.5 py-1 rounded border text-[11px] leading-tight ' + (V20_EV_COLOR[ev.type] || '') + '">' +
+        '<b>' + v20Esc(ev.label) + '</b> ' + v20Esc(ev.title) + (ev.bin ? ' <span class="opacity-80">(' + v20Esc(ev.bin) + ')</span>' : '') + '</button>';
+
+      const legend = '<div class="flex flex-wrap gap-1.5 text-[11px]">' +
+        Object.entries({ delivery: 'Delivery', pickup: 'Pickup', swap: 'Swap', junk: 'Junk', firewood: 'Firewood' })
+          .map(([k, l]) => '<span class="px-2 py-0.5 rounded border ' + V20_EV_COLOR[k] + '">' + l + '</span>').join('') + '</div>';
+
+      const body = v20CalMode === 'week'
+        ? '<div class="space-y-2">' + days.map(day => {
+            const list = byDate[day.ymd] || [];
+            return '<div class="bg-[#1A2018] p-3 rounded-xl border ' + (day.ymd === today ? 'border-[#A3C78C]' : 'border-[#3B5030]') + ' space-y-1.5" data-v20-cal-day="' + day.ymd + '">' +
+              '<div class="text-xs font-bold ' + (day.ymd === today ? 'text-[#A3C78C]' : 'text-stone-300') + '">' + v20Esc(day.label) + (day.ymd === today ? ' • Today' : '') + '</div>' +
+              (list.length ? '<div class="space-y-1">' + list.map(evBtn).join('') + '</div>' : '<div class="text-xs text-stone-500">Nothing scheduled</div>') +
+            '</div>';
+          }).join('') + '</div>'
+        : '<div class="grid grid-cols-7 gap-1 text-[11px]">' +
+            ['Su','Mo','Tu','We','Th','Fr','Sa'].map(w => '<div class="text-center text-stone-400 font-bold py-1">' + w + '</div>').join('') +
+            days.map(day => {
+              const list = byDate[day.ymd] || [];
+              return '<div class="min-h-[68px] p-1 rounded border ' + (day.ymd === today ? 'border-[#A3C78C] bg-[#232B21]' : 'border-[#3B5030] bg-[#1A2018]') + (day.inMonth ? '' : ' opacity-45') + ' space-y-1" data-v20-cal-day="' + day.ymd + '">' +
+                '<div class="text-[10px] font-bold">' + day.dayNum + '</div>' +
+                list.map(evBtn).join('') +
+              '</div>';
+            }).join('') +
+          '</div>';
+
+      host.innerHTML =
+        '<div class="flex flex-wrap justify-between items-center gap-2">' +
+          '<div class="flex gap-1">' +
+            '<button type="button" onclick="v20CalShift(-1)" class="px-2.5 py-1 rounded border border-[#3B5030] text-xs">&larr;</button>' +
+            '<button type="button" onclick="v20CalAnchor=v20Today();v20RenderCalendarTab()" class="px-2.5 py-1 rounded border border-[#3B5030] text-xs">Today</button>' +
+            '<button type="button" onclick="v20CalShift(1)" class="px-2.5 py-1 rounded border border-[#3B5030] text-xs">&rarr;</button>' +
+          '</div>' +
+          '<div class="font-bold text-sm">' + v20Esc(title) + '</div>' +
+          '<div class="flex gap-1">' +
+            '<button type="button" onclick="v20CalMode=\'week\';v20RenderCalendarTab()" class="px-2.5 py-1 rounded text-xs font-bold border border-[#3B5030] ' + (v20CalMode === 'week' ? 'bg-[#4A633C] text-white' : '') + '">Week</button>' +
+            '<button type="button" onclick="v20CalMode=\'month\';v20RenderCalendarTab()" class="px-2.5 py-1 rounded text-xs font-bold border border-[#3B5030] ' + (v20CalMode === 'month' ? 'bg-[#4A633C] text-white' : '') + '">Month</button>' +
+          '</div>' +
+        '</div>' + legend + body;
+    }
+    function v20CalShift(dir) {
+      if (!v20CalAnchor) v20CalAnchor = v20Today();
+      const parts = v20CalAnchor.split('-').map(Number);
+      const d = new Date(parts[0], parts[1] - 1, parts[2]);
+      if (v20CalMode === 'week') d.setDate(d.getDate() + dir * 7);
+      else d.setMonth(d.getMonth() + dir);
+      v20CalAnchor = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      v20RenderCalendarTab();
+    }
+
+    // ===== 5. Review Requests =====
+    async function v20AskReview(kind, ref) {
+      let name = '', phone = '';
+      if (kind === 'dumpster') {
+        const j = (state.jobs || []).find(x => String(x.id) === String(ref));
+        if (!j) return;
+        const c = (state.customers || []).find(x => String(x.id) === String(j.clientId));
+        name = j.name || (c && c.name) || '';
+        phone = j.phone || (c && c.phone) || '';
+      } else if (kind === 'junk') {
+        const j = (typeof junkJobs !== 'undefined' ? junkJobs : []).find(x => String(x.id) === String(ref));
+        if (!j) return;
+        const c = j.customer_id ? (state.customers || []).find(x => String(x.id) === String(j.customer_id)) : null;
+        name = junkName(j);
+        phone = j.phone || (c && c.phone) || '';
+      } else if (kind === 'firewood') {
+        const s = (typeof oakFwSales === 'function' ? oakFwSales() : []).find(x => String(x.id) === String(ref));
+        if (!s) return;
+        const c = s.customer_id ? (state.customers || []).find(x => String(x.id) === String(s.customer_id)) : null;
+        name = (c && c.name) || s.customer_name || '';
+        phone = (c && c.phone) || '';
+      }
+      const link = (v20Settings.google_review_url || '').trim();
+      const firstName = name ? name.split(/\s+/)[0] : 'there';
+      const body = link
+        ? 'Hi ' + firstName + ', thanks for choosing Oak & Iron! If you were happy with our service, we would really appreciate a quick Google review: ' + link + ' — Keith'
+        : 'Hi ' + firstName + ', thanks for choosing Oak & Iron! If you were happy with our service, we would really appreciate a quick Google review. — Keith';
+      const sent = v20TextViaGoogleVoice(phone, name, body);
+      if (!sent) return;
+      if (!link) {
+        setTimeout(() => v20Toast('Copied without link — add your Google review link in Settings once verified.'), 150);
+      }
+      const today = v20Today();
+      v20Reviews[kind + ':' + ref] = today;
+      try {
+        await sb.from('oak_review_requests').upsert([{
+          job_kind: kind,
+          job_ref: String(ref),
+          requested_date: today,
+          updated_at: new Date().toISOString()
+        }], { onConflict: 'job_kind,job_ref' });
+      } catch (e) { console.error('Review request save failed', e); }
+      v20MountJobButtons();
+    }
+
+    // ===== 6. Today Route =====
+    function v20ExtractTimeMinutes(text) {
+      const m = String(text || '').match(/\b(\d{1,2}):(\d{2})\s*(am|pm)?\b/i);
+      if (!m) return null;
+      let h = parseInt(m[1], 10);
+      const min = parseInt(m[2], 10);
+      const ap = (m[3] || '').toLowerCase();
+      if (ap === 'pm' && h < 12) h += 12;
+      if (ap === 'am' && h === 12) h = 0;
+      return h * 60 + min;
+    }
+    function v20BuildFullRouteUrl(stops) {
+      const addrs = stops.map(s => String(s.address || '').trim()).filter(Boolean);
+      if (!addrs.length) return '';
+      const origin = encodeURIComponent('Lordstown, OH');
+      const destination = encodeURIComponent(addrs[addrs.length - 1]);
+      const mid = addrs.slice(0, -1);
+      let url = 'https://www.google.com/maps/dir/?api=1&origin=' + origin + '&destination=' + destination + '&travelmode=driving';
+      if (mid.length) url += '&waypoints=' + encodeURIComponent(mid.join('|'));
+      return url;
+    }
+    function v20RenderTodayTab() {
+      const host = document.getElementById('v20-today-body');
+      if (!host) return;
+      const target = v20TodayDate || v20Today();
+      const order = { delivery: 1, swap: 2, pickup: 3, junk: 4, firewood: 5 };
+      const stops = v20CollectEvents().filter(ev => {
+        if (ev.date !== target) return false;
+        if (ev.kind === 'dumpster') {
+          const j = (state.jobs || []).find(x => String(x.id) === ev.ref);
+          if (j && isCompletedJob(j)) return false;
+        }
+        if (ev.kind === 'junk') {
+          const j = (typeof junkJobs !== 'undefined' ? junkJobs : []).find(x => String(x.id) === ev.ref);
+          if (j && j.status === 'Complete') return false;
+        }
+        return true;
+      });
+      stops.sort((a, b) => {
+        const ta = v20ExtractTimeMinutes(a.notes);
+        const tb = v20ExtractTimeMinutes(b.notes);
+        if (ta !== null && tb !== null && ta !== tb) return ta - tb;
+        if (ta !== null && tb === null) return -1;
+        if (ta === null && tb !== null) return 1;
+        return (order[a.type] || 9) - (order[b.type] || 9);
+      });
+      const routeUrl = v20BuildFullRouteUrl(stops);
+      host.innerHTML =
+        '<div class="flex flex-wrap justify-between items-center gap-2">' +
+          '<input type="date" id="v20-today-picker" aria-label="Route date" value="' + v20Esc(target) + '" onchange="v20TodayDate=this.value;v20RenderTodayTab()" class="px-3 py-1.5 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />' +
+          (routeUrl
+            ? '<a id="v20-full-route" href="' + v20Esc(routeUrl) + '" target="_blank" rel="noopener noreferrer" class="px-3 py-2 rounded bg-[#4A633C] text-white text-xs font-bold">Open full route in Google Maps</a>'
+            : '<span class="text-xs text-stone-500">Add addresses to stops for route</span>') +
+        '</div>' +
+        '<div class="text-xs text-stone-400">Starting from Lordstown, OH • ' + stops.length + ' stop' + (stops.length === 1 ? '' : 's') + '</div>' +
+        '<div class="space-y-2">' + (stops.length ? stops.map((s, idx) => {
+          const dial = typeof gvNormalizePhone === 'function' ? (gvNormalizePhone(s.phone) || s.phone) : s.phone;
+          const encAddr = encodeURIComponent(s.address || '');
+          return '<div class="bg-[#1A2018] p-3.5 rounded-xl border border-[#3B5030] space-y-2 text-sm" data-v20-stop="' + (idx + 1) + '">' +
+            '<div class="flex justify-between items-start gap-2">' +
+              '<div class="min-w-0"><div class="flex items-center gap-2 flex-wrap"><span class="px-2 py-0.5 rounded text-xs font-bold border ' + (V20_EV_COLOR[s.type] || '') + '">#' + (idx + 1) + ' ' + v20Esc(s.label) + '</span>' +
+              (s.bin ? '<span class="px-2 py-0.5 rounded bg-[#232B21] text-xs font-bold">' + v20Esc(s.bin) + '</span>' : '') + '</div>' +
+              '<div class="font-bold mt-1">' + v20Esc(s.title) + '</div>' +
+              '<div class="text-xs text-stone-300" style="overflow-wrap:anywhere">' + v20Esc(s.address || 'No address recorded') + '</div></div>' +
+              '<button type="button" data-v20-open-kind="' + s.kind + '" data-v20-open-ref="' + v20Esc(s.ref) + '" class="px-2 py-1 rounded border border-[#3B5030] text-xs shrink-0">Open</button>' +
+            '</div>' +
+            '<div class="flex flex-wrap gap-2 text-xs">' +
+              (dial ? '<a href="tel:' + v20Esc(dial) + '" class="px-3 py-1.5 rounded bg-[#232B21] border border-[#3B5030] text-[#A3C78C] font-bold">Call ' + v20Esc(s.phone) + '</a>' : '') +
+              (s.address ? '<a href="https://maps.apple.com/?daddr=' + encAddr + '" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded border border-[#3B5030]">Apple Maps</a>' : '') +
+              (s.address ? '<a href="https://www.google.com/maps/dir/?api=1&destination=' + encAddr + '" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded border border-[#3B5030]">Google Maps</a>' : '') +
+            '</div>' +
+          '</div>';
+        }).join('') : '<div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-sm text-stone-400">No stops scheduled for ' + v20DateText(target) + '.</div>') + '</div>';
+    }
+
+    // ===== Settings Modal =====
+    function v20OpenSettings() {
+      let modal = document.getElementById('v20-settings-modal');
+      if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'v20-settings-modal';
+        modal.className = 'fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50';
+        document.body.appendChild(modal);
+      }
+      modal.classList.remove('hidden');
+      modal.innerHTML =
+        '<div class="bg-[#1A2018] p-5 rounded-2xl border border-[#3B5030] w-full max-w-md space-y-3">' +
+          '<div class="flex justify-between items-center"><h3 class="font-black text-lg text-white">CRM Settings</h3>' +
+          '<button type="button" onclick="document.getElementById(\'v20-settings-modal\').classList.add(\'hidden\')" class="text-stone-400 text-xl leading-none">&times;</button></div>' +
+          '<label class="block text-xs text-stone-400">Google Review Link<input id="v20-set-review" type="url" value="' + v20Esc(v20Settings.google_review_url || '') + '" placeholder="https://g.page/r/..." class="' + V20_INP + ' mt-1" />' +
+          '<span class="block text-[11px] text-stone-500 mt-0.5">Leave empty until your Google Business Profile is verified.</span></label>' +
+          '<label class="block text-xs text-stone-400">Default Pay Online Link<input id="v20-set-pay" type="url" value="' + v20Esc(v20Settings.default_pay_url || '') + '" placeholder="https://..." class="' + V20_INP + ' mt-1" /></label>' +
+          '<div class="grid grid-cols-2 gap-2">' +
+            '<label class="block text-xs text-stone-400">Extra-Day Rate ($/day)<input id="v20-set-extra" type="number" step="0.01" min="0" value="' + v20Esc(v20Settings.extra_day_rate) + '" class="' + V20_INP + ' mt-1" /></label>' +
+            '<label class="block text-xs text-stone-400">Landfill Rate ($/ton)<input id="v20-set-landfill" type="number" step="0.01" min="0" value="' + v20Esc(v20Settings.landfill_rate) + '" class="' + V20_INP + ' mt-1" /></label>' +
+          '</div>' +
+          '<p id="v20-set-err" class="hidden text-xs text-red-400"></p>' +
+          '<button type="button" id="v20-set-save" onclick="v20SaveSettings()" class="w-full py-2 rounded bg-[#4A633C] text-white font-bold text-sm">Save Settings</button>' +
+        '</div>';
+    }
+    async function v20SaveSettings() {
+      const review = document.getElementById('v20-set-review').value.trim();
+      const pay = document.getElementById('v20-set-pay').value.trim();
+      const extra = v20Num(document.getElementById('v20-set-extra').value);
+      const landfill = v20Num(document.getElementById('v20-set-landfill').value);
+      const row = {
+        id: 1,
+        google_review_url: review,
+        default_pay_url: pay,
+        extra_day_rate: v20Round(Math.max(0, extra)),
+        landfill_rate: v20Round(Math.max(0, landfill)),
+        updated_at: new Date().toISOString()
+      };
+      try {
+        const { error } = await sb.from('oak_admin_settings').upsert([row], { onConflict: 'id' }).select();
+        if (error) throw error;
+        v20Settings = { google_review_url: row.google_review_url, default_pay_url: row.default_pay_url, extra_day_rate: row.extra_day_rate, landfill_rate: row.landfill_rate };
+        (state.jobs || []).forEach(j => recalcJobFees(j));
+        document.getElementById('v20-settings-modal').classList.add('hidden');
+        v20RenderAll();
+        v20Toast('Settings saved');
+      } catch (e) {
+        const el = document.getElementById('v20-set-err');
+        if (el) { el.textContent = 'Could not save settings: ' + (e.message || e); el.classList.remove('hidden'); }
+      }
+    }
+
+    // ===== Mount Invoice & Review Buttons on Job Cards =====
+    function v20MountJobButtons() {
+      const addBar = (card, kind, ref, completed) => {
+        if (!card) return;
+        let bar = card.querySelector(':scope > [data-v20-actions]');
+        const existingInv = v20Invoices.find(i => i.job_kind === kind && String(i.job_ref) === String(ref));
+        const revDate = v20Reviews[kind + ':' + ref];
+        const html =
+          (existingInv
+            ? '<button type="button" onclick="v20ViewInvoice(\'' + v20Esc(existingInv.id) + '\')" class="text-xs px-2.5 py-1 rounded border border-[#4A633C] text-[#A3C78C] font-bold">Invoice #' + v20Esc(existingInv.invoice_number) + ' (' + v20Esc(existingInv.status) + ')</button>'
+            : '<button type="button" data-v20-create-inv="' + kind + ':' + v20Esc(ref) + '" class="text-xs px-2.5 py-1 rounded border border-[#4A633C] text-[#A3C78C]">Create Invoice</button>') +
+          (completed
+            ? '<button type="button" data-v20-review="' + kind + ':' + v20Esc(ref) + '" class="text-xs px-2.5 py-1 rounded border border-[#3B5030] text-stone-200">' + (revDate ? 'Review requested ' + v20DateText(revDate) : (v20Settings.google_review_url ? 'Ask for a review' : 'Ask for a review (add link in Settings)')) + '</button>'
+            : '');
+        if (!bar) {
+          bar = document.createElement('div');
+          bar.setAttribute('data-v20-actions', kind + ':' + ref);
+          bar.className = 'flex flex-wrap gap-2 pt-1';
+          const ttPanel = card.querySelector(':scope > [data-tt-panel]');
+          if (ttPanel) card.insertBefore(bar, ttPanel);
+          else card.appendChild(bar);
+        }
+        if (bar.innerHTML !== html) bar.innerHTML = html;
+      };
+      document.querySelectorAll('#jobs-list > div').forEach(card => {
+        const btn = card.querySelector('button[onclick^="editJob("]');
+        const m = btn && (btn.getAttribute('onclick') || '').match(/editJob\('([^']+)'\)/);
+        if (m) addBar(card, 'dumpster', m[1], false);
+      });
+      document.querySelectorAll('#completed-list > div').forEach(card => {
+        const btn = card.querySelector('button[onclick^="editJob("]');
+        const m = btn && (btn.getAttribute('onclick') || '').match(/editJob\('([^']+)'\)/);
+        if (m) addBar(card, 'dumpster', m[1], true);
+      });
+      document.querySelectorAll('#junk-list [data-junk-job]').forEach(card => {
+        const id = card.getAttribute('data-junk-job');
+        const j = (typeof junkJobs !== 'undefined' ? junkJobs : []).find(x => String(x.id) === String(id));
+        addBar(card, 'junk', id, !!(j && j.status === 'Complete'));
+      });
+      document.querySelectorAll('#fw-list [data-fw-action="edit"]').forEach(btn => {
+        const card = btn.closest('.bg-\\[\\#1A2018\\]') || btn.parentElement.parentElement;
+        addBar(card, 'firewood', btn.getAttribute('data-id'), true);
+      });
+    }
+
+    // ===== Mount Tabs, Header Gear, Print CSS =====
+    function v20EnsureUI() {
+      if (!document.getElementById('v20-print-style')) {
+        const st = document.createElement('style');
+        st.id = 'v20-print-style';
+        st.textContent = '@media print { body { background: #fff !important; color: #000 !important; } #admin-view, #login-screen, #cust-modal, #fw-modal, #v20-settings-modal, .v20-no-print { display: none !important; } #v20-invoice-modal { position: static !important; background: #fff !important; padding: 0 !important; display: block !important; overflow: visible !important; } #v20-invoice-modal > div { max-width: none !important; max-height: none !important; border: none !important; background: #fff !important; padding: 0 !important; } }';
+        document.head.appendChild(st);
+      }
+      const nav = document.querySelector('.tab-btn[onclick="switchTab(\'fleet\')"]')?.parentElement;
+      const signout = document.getElementById('admin-signout');
+      const reportsTab = document.getElementById('tab-reports');
+      if (nav && !document.getElementById('tab-today')) {
+        const makeBtn = (id, label, beforeEl) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'tab-btn px-3 py-1 rounded text-sm font-bold border border-[#3B5030]';
+          b.textContent = label;
+          b.setAttribute('onclick', "switchTab('" + id + "')");
+          if (beforeEl) nav.insertBefore(b, beforeEl);
+          else nav.appendChild(b);
+        };
+        const fleetBtn = nav.querySelector('.tab-btn[onclick="switchTab(\'fleet\')"]');
+        makeBtn('today', 'Today', fleetBtn);
+        makeBtn('calendar', 'Calendar', signout);
+        makeBtn('invoices', 'Invoices', signout);
+        makeBtn('expenses', 'Expenses', signout);
+
+        const gear = document.createElement('button');
+        gear.type = 'button';
+        gear.id = 'v20-settings-btn';
+        gear.className = 'px-3 py-1 rounded text-sm font-bold border border-[#3B5030] text-stone-300 hover:bg-[#232B21]';
+        gear.textContent = '⚙ Settings';
+        gear.onclick = v20OpenSettings;
+        nav.insertBefore(gear, signout);
+
+        const makeTab = (id, title) => {
+          const el = document.createElement('div');
+          el.id = 'tab-' + id;
+          el.className = 'hidden space-y-4';
+          el.innerHTML = '<h2 class="font-black text-lg">' + title + '</h2><div id="v20-' + id + '-body" class="space-y-4"></div>';
+          reportsTab.parentElement.insertBefore(el, reportsTab);
+        };
+        makeTab('today', 'Today');
+        makeTab('calendar', 'Calendar');
+        makeTab('invoices', 'Invoices');
+        makeTab('expenses', 'Expenses');
+      }
+    }
+
+    function v20RenderAll() {
+      v20EnsureUI();
+      v20RenderOverdue();
+      v20MountJobButtons();
+      if (!document.getElementById('tab-today')?.classList.contains('hidden')) v20RenderTodayTab();
+      if (!document.getElementById('tab-calendar')?.classList.contains('hidden')) v20RenderCalendarTab();
+      if (!document.getElementById('tab-invoices')?.classList.contains('hidden')) v20RenderInvoicesTab();
+      if (!document.getElementById('tab-expenses')?.classList.contains('hidden')) v20RenderExpensesTab();
+      if (!document.getElementById('tab-reports')?.classList.contains('hidden') && typeof renderPeriodReports === 'function') {
+        try { renderPeriodReports(); } catch (e) {}
+      }
+    }
+
+    // Event delegation for v20 buttons
+    document.addEventListener('click', async e => {
+      const t = e.target.closest && e.target.closest('[data-v20-add-days],[data-v20-create-inv],[data-v20-inv-edit],[data-v20-inv-text],[data-v20-inv-copy],[data-v20-inv-markpaid],[data-v20-inv-filter],[data-v20-review],[data-v20-open-kind]');
+      if (!t) return;
+      if (t.hasAttribute('data-v20-add-days')) {
+        v20AddExtraDays(t.getAttribute('data-v20-add-days'), t.getAttribute('data-v20-days'));
+        return;
+      }
+      if (t.hasAttribute('data-v20-create-inv')) {
+        const [kind, ref] = t.getAttribute('data-v20-create-inv').split(':');
+        v20OpenInvoiceForm(v20JobToInvoiceDraft(kind, ref));
+        return;
+      }
+      if (t.hasAttribute('data-v20-inv-edit')) {
+        const inv = v20Invoices.find(x => String(x.id) === String(t.getAttribute('data-v20-inv-edit')));
+        if (inv) v20OpenInvoiceForm(inv);
+        return;
+      }
+      if (t.hasAttribute('data-v20-inv-text')) {
+        const inv = v20Invoices.find(x => String(x.id) === String(t.getAttribute('data-v20-inv-text')));
+        if (!inv) return;
+        const pubUrl = v20PublicInvoiceUrl(inv.public_token);
+        const body = 'Hi ' + (inv.customer_name || 'there') + ', here is your Oak & Iron invoice #' + inv.invoice_number + ' for ' + v20Money(inv.total) +
+          (inv.due_date ? ' (due ' + v20DateText(inv.due_date) + ')' : '') + ': ' + pubUrl +
+          (inv.pay_url ? ' Pay online: ' + inv.pay_url : '') + ' — Oak & Iron';
+        if (v20TextViaGoogleVoice(inv.customer_phone, inv.customer_name, body) && inv.status === 'Draft') {
+          await sb.from('oak_invoices').update({ status: 'Sent', updated_at: new Date().toISOString() }).eq('id', inv.id);
+          await v20LoadAll();
+        }
+        return;
+      }
+      if (t.hasAttribute('data-v20-inv-copy')) {
+        const inv = v20Invoices.find(x => String(x.id) === String(t.getAttribute('data-v20-inv-copy')));
+        if (inv && typeof gvCopy === 'function') gvCopy(v20PublicInvoiceUrl(inv.public_token), 'Invoice link copied');
+        return;
+      }
+      if (t.hasAttribute('data-v20-inv-markpaid')) {
+        await v20MarkInvoicePaid(t.getAttribute('data-v20-inv-markpaid'));
+        return;
+      }
+      if (t.hasAttribute('data-v20-inv-filter')) {
+        v20InvFilter.status = t.getAttribute('data-v20-inv-filter');
+        v20RenderInvoicesTab();
+        return;
+      }
+      if (t.hasAttribute('data-v20-review')) {
+        const [kind, ref] = t.getAttribute('data-v20-review').split(':');
+        await v20AskReview(kind, ref);
+        return;
+      }
+      if (t.hasAttribute('data-v20-open-kind')) {
+        v20OpenJobByRef(t.getAttribute('data-v20-open-kind'), t.getAttribute('data-v20-open-ref'));
+      }
+    });
+
+    document.addEventListener('change', e => {
+      if (e.target.id === 'v20-exp-fmonth') { v20ExpFilter.month = e.target.value; v20RenderExpensesTab(); }
+      if (e.target.id === 'v20-exp-fcat') { v20ExpFilter.category = e.target.value; v20RenderExpensesTab(); }
+    });
+
+    // Hook switchTab to handle the 4 new tabs cleanly
+    const v20OrigSwitch = switchTab;
+    window.switchTab = switchTab = function(t) {
+      v20EnsureUI();
+      if (V20_TABS.includes(t)) {
+        ['fleet','jobs','junk','customers','firewood','quotes','messages','reports','completed','hours'].concat(V20_TABS).forEach(id => {
+          const el = document.getElementById('tab-' + id);
+          if (el) el.classList.add('hidden');
+        });
+        document.getElementById('tab-' + t).classList.remove('hidden');
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('tab-active'));
+        const btn = document.querySelector('.tab-btn[onclick="switchTab(\'' + t + '\')"]');
+        if (btn) btn.classList.add('tab-active');
+        v20LoadAll();
+        if (t === 'today') v20RenderTodayTab();
+        if (t === 'calendar') v20RenderCalendarTab();
+        if (t === 'invoices') v20RenderInvoicesTab();
+        if (t === 'expenses') v20RenderExpensesTab();
+        return;
+      }
+      V20_TABS.forEach(id => {
+        const el = document.getElementById('tab-' + id);
+        if (el) el.classList.add('hidden');
+      });
+      v20OrigSwitch(t);
+      setTimeout(() => { v20RenderOverdue(); v20MountJobButtons(); }, 0);
+    };
+
+    let v20ObsTimer = null;
+    const v20Observer = new MutationObserver(() => {
+      if (v20ObsTimer) return;
+      v20ObsTimer = setTimeout(() => {
+        v20ObsTimer = null;
+        v20Observer.disconnect();
+        try { v20MountJobButtons(); v20RenderOverdue(); }
+        finally { v20Observer.observe(document.body, { childList: true, subtree: true }); }
+      }, 30);
+    });
+    v20Observer.observe(document.body, { childList: true, subtree: true });
+
+    const v20AdminView = document.getElementById('admin-view');
+    if (v20AdminView) {
+      new MutationObserver(() => { if (v20SignedIn() && !v20Ready) v20LoadAll(); })
+        .observe(v20AdminView, { attributes: true, attributeFilter: ['class'] });
+    }
+    v20EnsureUI();
+    if (v20SignedIn()) v20LoadAll();
 
 </script>
 </body>
