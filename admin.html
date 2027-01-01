@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <link rel="icon" href="/favicon.png" type="image/png">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -2231,7 +2232,7 @@ window.v26 = (() => {
         Phone: q.phone || '',
         Address: '',
         Package: /\bcontractor\b/i.test(String(q.note || '')) ? 'Contractor' : 'Standard 5-Day',
-        Date: new Date().toISOString().split('T')[0],
+        Date: junkToday(),
         Total: parseFloat(q.amount) || 0,
         Status: 'Scheduled',
         Notes: q.note || 'Converted from quote'
@@ -2350,7 +2351,7 @@ window.v26 = (() => {
         Email: (document.getElementById("job-email") || {}).value?.trim() || '',
         Address: document.getElementById("job-address").value || '',
         Package: pkg,
-        Date: document.getElementById("job-date").value || new Date().toISOString().split("T")[0],
+        Date: document.getElementById("job-date").value || junkToday(),
         Total: parseFloat(document.getElementById("job-total").value) || prices[pkg] || 0,
         Status: "Confirmed"
       };
@@ -5980,7 +5981,7 @@ window.v26 = (() => {
 
     // ===== 2. Invoices =====
     function v20NextInvoiceNumber() {
-      let maxNum = 1005; // QuickBooks invoice 1005 exists, so start at 1006 unless CRM has higher
+      let maxNum = 1006; // QuickBooks invoice 1006 exists, so start at 1007 unless CRM has higher
       v20Invoices.forEach(inv => {
         const n = parseInt(inv.invoice_number, 10);
         if (Number.isFinite(n) && n > maxNum) maxNum = n;
@@ -7883,7 +7884,15 @@ window.v26 = (() => {
       const billed = v24Billed();
       const out = [];
       const monthly = v24Rate('monthly', j), swapRate = v24Rate('swap', j);
+      // Mel's December 18 job replaced the December 3 bin and is billed as a swap.
+      const c = v24Customer(j);
+      const startsAsSwap = String(j.id) === '10' && String(j.date || '').slice(0, 10) === '2026-12-18' &&
+        !!c && String(c.id) === '1798729794136';
       v24Periods(j).forEach(p => {
+        if (!billed.has(p.key) && startsAsSwap && p.key === 'c' + j.id + ':m:initial:0') {
+          out.push({ description: 'Contractor swap (' + v20DateText(p.start) + ' – ' + v20DateText(p.end) + ')' + (j.bin && j.bin !== '—' ? ' • ' + j.bin : ''), qty: 1, rate: swapRate, amount: v20Round(swapRate), contractor_key: p.key });
+          return;
+        }
         if (!billed.has(p.key)) out.push({ description: 'Contractor monthly rental (' + v20DateText(p.start) + ' – ' + v20DateText(p.end) + ')' + (j.bin && j.bin !== '—' ? ' • ' + j.bin : ''), qty: 1, rate: monthly, amount: v20Round(monthly), contractor_key: p.key });
       });
       v24Swaps(j).forEach((w, i) => {

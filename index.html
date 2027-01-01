@@ -1,7 +1,33 @@
 <!DOCTYPE html>
 <html lang="en" class="scroll-smooth">
 <head>
-  <link rel="icon" href="/favicon.jpg" type="image/jpeg">
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <meta name="description" content="Roll-off dumpster rentals and kiln-dried hardwood firewood from Oak &amp; Iron Site &amp; Supply LLC, serving the Mahoning Valley, Ohio. Book a dumpster or join the firewood list online.">
+  <link rel="canonical" href="https://oakandironsitesupply.com/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Oak &amp; Iron Site &amp; Supply LLC">
+  <meta property="og:title" content="Oak &amp; Iron Site &amp; Supply LLC | Roll-Off Dumpster Rentals — Mahoning Valley, OH">
+  <meta property="og:description" content="Roll-off dumpster rentals and kiln-dried hardwood firewood serving the Mahoning Valley, Ohio.">
+  <meta property="og:url" content="https://oakandironsitesupply.com/">
+  <meta property="og:image" content="https://oakandironsitesupply.com/logo.png">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="Oak &amp; Iron Site &amp; Supply LLC | Roll-Off Dumpster Rentals">
+  <meta name="twitter:description" content="Roll-off dumpster rentals and kiln-dried hardwood firewood serving the Mahoning Valley, Ohio.">
+  <meta name="twitter:image" content="https://oakandironsitesupply.com/logo.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "LocalBusiness",
+    "name": "Oak & Iron Site & Supply LLC",
+    "url": "https://oakandironsitesupply.com/",
+    "logo": "https://oakandironsitesupply.com/logo.png",
+    "image": "https://oakandironsitesupply.com/logo.png",
+    "telephone": "+1-330-333-5414",
+    "email": "OakAndIronSiteSupply@gmail.com",
+    "areaServed": "Mahoning Valley, Ohio",
+    "description": "Roll-off dumpster rentals and kiln-dried hardwood firewood serving the Mahoning Valley, Ohio."
+  }
+  </script>
 
   <!-- Google tag (gtag.js) -->
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-0HETHEJMZB"></script>
@@ -487,8 +513,8 @@
           if (statusEl) statusEl.textContent = (bins.length === 0 ? '3' : availableCount) + ' Dumpster' + ((bins.length === 0 || availableCount>1)?'s':'') + ' Available';
           if (bookBtn) { bookBtn.disabled = false; bookBtn.textContent = 'Submit Order & Request Invoice'; }
         } else {
-          if (statusEl) statusEl.textContent = availableCount + ' Dumpster' + (availableCount>1?'s':'') + ' Available';
-          if (bookBtn) { bookBtn.disabled = false; bookBtn.textContent = 'Submit Order & Request Invoice'; }
+          if (statusEl) statusEl.textContent = 'All Dumpsters Currently Booked';
+          if (bookBtn) { bookBtn.disabled = true; }
         }
       } catch(e) {}
     }
@@ -498,7 +524,7 @@
       try {
         const { data } = await sb.rpc('oak_public_bin_status');
         if (data && data.length) {
-          state.bins = data.map(b => ({ id: b.id, status: b.status || 'yard', jobId: b.job_id }));
+          state.bins = data.map(b => ({ id: b.id, status: b.Status || b.status || 'yard', jobId: b.job_id }));
         }
       } catch(e) {}
       const available = state.bins.filter(b => b.status === 'yard').length;
@@ -599,8 +625,43 @@
     }
 
     function selectPackageAndScroll(p) { selectPackageCard(p); }
+    let bookingSending = false;
     async function completeBooking() {
+      if (bookingSending) return;
+      const hp = document.getElementById('website');
+      if (hp && hp.value) {
+        document.getElementById('wizard').innerHTML = '<div class="text-center py-10"><h3 class="text-2xl font-black text-[#A3C78C]">Booking Confirmed!</h3><p class="text-sm mt-4">Your order is submitted. Call (330) 333-5414 with questions.</p></div>';
+        return;
+      }
+      const need = [
+        ['street','Please enter the street address.'],
+        ['city','Please enter the city.'],
+        ['zip','Please enter the ZIP code.'],
+        ['date','Please choose a delivery date.'],
+        ['name','Please enter your name.'],
+        ['phone','Please enter your phone number.']
+      ];
+      for (const [id, msg] of need) {
+        const el = document.getElementById(id);
+        if (!el || !String(el.value || '').trim()) { alert(msg); if (el) el.focus(); return; }
+      }
+      const phoneVal = document.getElementById('phone').value.trim();
+      const phoneDigits = phoneVal.replace(/\D/g, '');
+      if (!/^[0-9+(). -]+$/.test(phoneVal) || phoneDigits.length < 7 || phoneDigits.length > 15) {
+        alert('Please enter a valid phone number.');
+        document.getElementById('phone').focus();
+        return;
+      }
+      const emailVal = document.getElementById('email').value.trim();
+      if (emailVal && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) {
+        alert('Please enter a valid email address, or leave it blank.');
+        document.getElementById('email').focus();
+        return;
+      }
       if(!document.getElementById('agree').checked) return alert('Please agree to the rental policies');
+      bookingSending = true;
+      const submitBtn = document.querySelector('#step4 button');
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Sending...'; }
       const p = PACKAGES[state.pkg];
       const sub = p.price + (state.boards*20) - state.discount;
       const tax = +(sub*0.0675).toFixed(2);
@@ -616,14 +677,23 @@
         customerType:document.getElementById('customer-type')?.value || 'Homeowner',
         address:document.getElementById('street').value+', '+document.getElementById('city').value+' '+document.getElementById('zip').value,
         date:document.getElementById('date').value,
-        notes:document.getElementById('notes')?.value || '',
+        notes:(function(){
+          const base = (document.getElementById('notes')?.value || '').trim();
+          const type = document.getElementById('customer-type')?.value || '';
+          const inv = (document.getElementById('invoice-contact')?.value || '').trim();
+          const bits = [];
+          if (base) bits.push(base);
+          if (type) bits.push('Customer type: ' + type);
+          if (inv) bits.push('Invoice contact: ' + inv);
+          return bits.join('\n');
+        })(),
         total:sub+tax, weight:null, overage:0
       };
       state.bookings.unshift(booking);
 
       // Save to Supabase
       try {
-        await sb.from('Bookings').insert({
+        const { error } = await sb.from('Bookings').insert({
           Name: booking.name,
           Phone: booking.phone,
           Email: booking.email,
@@ -634,7 +704,14 @@
           Status: 'Confirmed',
           Notes: booking.notes || ''
         });
-      } catch(e) { console.error('Supabase insert failed', e); alert('Booking saved locally but sync failed. Check console.'); }
+        if (error) throw error;
+      } catch(e) {
+        console.error('Supabase insert failed', e);
+        bookingSending = false;
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Submit Order & Request Invoice'; }
+        alert('Your booking could not be sent. Please try again, or call or text (330) 333-5414.');
+        return;
+      }
 
       save();
 
@@ -664,7 +741,7 @@
         document.addEventListener('DOMContentLoaded', ()=>{
       const d = new Date(); d.setDate(d.getDate()+1);
       const dateIn = document.getElementById('date');
-      if(dateIn) dateIn.value = d.toISOString().split('T')[0];
+      if(dateIn) dateIn.value = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
       updateTotal();
       updateBinAvailability();
       checkDateAvailability();
