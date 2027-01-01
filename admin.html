@@ -489,6 +489,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
     }
 
+    function v25ReadRate(c, col, key) {
+      const v = c[col] !== undefined ? c[col] : c[key];
+      return v === null || v === undefined || v === '' ? null : Number(v);
+    }
     function mapCustomerRow(c) {
       return {
         id: c.id || c.Id,
@@ -499,6 +503,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         type: c.Type || c.type || 'Homeowner',
         balance: c.Balance || c.balance || 0,
         customPrice: c['Custom price'] ?? c.CustomPrice ?? c.customPrice ?? null,
+        contractorFirstBinRate: v25ReadRate(c, 'ContractorFirstBinRate', 'contractorFirstBinRate'),
+        contractorSwapRate: v25ReadRate(c, 'ContractorSwapRate', 'contractorSwapRate'),
         addresses: c.Addresses || c.addresses || [],
         billingSameAsJobSite: c.BillingSameAsJobSite === true,
         billingAddress: c.BillingSameAsJobSite === true
@@ -544,6 +550,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         for (const c of missing) {
           try {
             const row = customerRow(c);
+            if (c.contractorFirstBinRate != null) row.ContractorFirstBinRate = c.contractorFirstBinRate;
+            if (c.contractorSwapRate != null) row.ContractorSwapRate = c.contractorSwapRate;
             if (row.id === undefined || row.id === null || row.id === '' || !/^\d+$/.test(String(row.id))) delete row.id;
             const { error: upErr } = await sb.from('Customers').upsert(row, { onConflict: 'id' });
             if (upErr) throw upErr;
@@ -1170,7 +1178,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           <textarea id="ej-recurring" rows="1" placeholder="Recurring / contractor schedule notes" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">${j.recurringNotes||''}</textarea>
           <label class="flex items-center gap-2 text-xs"><input type="checkbox" id="ej-overage-billed" ${j.overageBilled?'checked':''} /> Overage billed / collected</label>
           <div id="contractor-fields" class="${isContractor ? '' : 'hidden'} space-y-2 pt-2 border-t border-[#3B5030]">
-            <div class="text-xs font-semibold text-[#A3C78C]">Contractor Custom Pricing</div>
+            <div class="text-xs font-semibold text-[#A3C78C]">Contractor Custom Pricing (overrides customer pricing for this job)</div>
             <input id="ej-contractor-monthly" type="number" value="${f.contractorMonthly||''}" placeholder="Monthly rate ($)" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
             <input id="ej-contractor-swap" type="number" value="${f.contractorSwap||''}" placeholder="Swap / exchange rate ($)" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
             <textarea id="ej-contractor-notes" rows="2" placeholder="Contractor pricing notes" class="w-full px-3 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm">${f.contractorNotes||''}</textarea>
@@ -1282,7 +1290,14 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         await sb.from('Bookings').update({ Status: 'Complete' }).eq('id', id);
       } catch(e) { console.log('Status update failed', e); }
       const job = state.jobs.find(j => String(j.id) === String(id));
+      const wasCompleted = !!(job && isCompletedJob(job));
       if (job) job.status = 'Complete';
+      // Remember the day the rental was marked complete, without changing the Pickup date used by reports.
+      if (job && !wasCompleted) {
+        feesStore[job.id] = feesStore[job.id] || {};
+        feesStore[job.id].completedDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+        saveFees();
+      }
       // Free the bin if assigned
       if (job && job.bin && job.bin !== '—') {
         const bin = state.bins.find(b => b.id === job.bin);
@@ -1487,12 +1502,17 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const now = new Date();
       const year = String(now.getFullYear());
       const month = year + '-' + String(now.getMonth() + 1).padStart(2, '0');
+      if (typeof v24Swaps === 'function') {
+        (state.jobs || []).filter(j => !isCancelledJob(j)).forEach(j => v24Swaps(j).forEach(w => {
+          if (Number(w.weight_lbs) > 0) jobs.push({ weight: Math.round(Number(w.weight_lbs)), status: 'Swap', date: w.date, pickupDate: '', swapWeight: true });
+        }));
+      }
       const total = list => list.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
       const yearJobs = jobs.filter(j => weightDate(j).slice(0, 4) === year);
       const yearLbs = total(yearJobs);
       const allLbs = total(jobs);
       const monthLbs = total(jobs.filter(j => weightDate(j).slice(0, 7) === month));
-      const weighed = yearJobs.filter(j => (parseInt(j.weight) || 0) > 0).length;
+      const weighed = yearJobs.filter(j => !j.swapWeight && (parseInt(j.weight) || 0) > 0).length;
       const missing = jobs.filter(j => isCompletedJob(j) && !(parseInt(j.weight) || 0)).length;
       return '<div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] text-center ' + (extraClass || '') + '" data-weight-totals>' +
         '<div class="text-4xl font-black text-[#A3C78C]" data-year-tons>' + (yearLbs / 2000).toFixed(2) + '</div>' +
@@ -1804,6 +1824,18 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
             <input id="m-price" type="number" value="${c.customPrice||''}" placeholder="Blank = standard" class="w-full px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
           </div>
         </div>
+        <div class="rounded-lg border border-purple-800/70 bg-[#211B28] p-2.5 space-y-2" data-v25-customer-pricing>
+          <div class="text-xs font-semibold text-purple-100">Contractor pricing</div>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="block text-xs text-stone-300 min-w-0">First bin / month ($)
+              <input id="m-v25-first" type="number" inputmode="decimal" min="0" step="0.01" value="${c.contractorFirstBinRate != null ? Number(c.contractorFirstBinRate) : ''}" placeholder="${typeof v20Settings !== 'undefined' && v20Settings.contractor_monthly_rate != null ? Number(v20Settings.contractor_monthly_rate) : 500} default" class="w-full min-w-0 px-2 py-1 mt-1 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+            </label>
+            <label class="block text-xs text-stone-300 min-w-0">Swap rate ($)
+              <input id="m-v25-swap" type="number" inputmode="decimal" min="0" step="0.01" value="${c.contractorSwapRate != null ? Number(c.contractorSwapRate) : ''}" placeholder="${typeof v20Settings !== 'undefined' && v20Settings.contractor_swap_rate != null ? Number(v20Settings.contractor_swap_rate) : 375} default" class="w-full min-w-0 px-2 py-1 mt-1 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
+            </label>
+          </div>
+          <div class="text-[11px] text-stone-400">Leave blank to use the Settings defaults. A custom rate on an individual job overrides these.</div>
+        </div>
         <div><label class="text-xs text-stone-400">Open Balance</label>
           <input id="m-balance" type="number" step="0.01" value="${c.balance||0}" class="w-full px-2 py-1 rounded bg-[#0F1410] border border-[#3B5030] text-sm" />
         </div>
@@ -1813,7 +1845,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           <div class="text-xs text-stone-400 mb-2">Total weight: ${((c.totalWeight||0)/2000).toFixed(2)} tons (${(c.totalWeight||0).toLocaleString()} lbs)</div>
           <div class="text-xs text-stone-500 space-y-1 max-h-40 overflow-y-auto">
             ${jobsForCustomer(c).map(j => 
-              `<div class="bg-[#0F1410] p-2 rounded">${j.date || ''} • ${j.package || ''} • $${j.total || 0} • ${j.weight ? (j.weight + ' lbs') : 'no weight'} • ${j.status || ''}</div>`
+              `<div class="bg-[#0F1410] p-2 rounded">${j.date || ''} • ${j.package || ''} • $${j.total || 0} • ${(typeof v24SwapLbs === 'function' && v24SwapLbs([j])) ? (((parseInt(j.weight) || 0) + v24SwapLbs([j])) + ' lbs') : (j.weight ? (j.weight + ' lbs') : 'no weight')} • ${j.status || ''}</div>`
             ).join('') || '<div>No jobs linked yet</div>'}
           </div>
         </div>
@@ -1853,7 +1885,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const c = state.customers.find(x => String(x.id) === String(id));
       if (!c.addresses) c.addresses = [];
       // Keep unsaved entries in the form when adding another job site address.
-      const ids = ['m-phone','m-email','m-contact','m-type','m-price','m-balance','m-billing'];
+      const ids = ['m-phone','m-email','m-contact','m-type','m-price','m-balance','m-billing','m-v25-first','m-v25-swap'];
       const draft = {};
       ids.forEach(k => { const el = document.getElementById(k); if (el) draft[k] = el.value; });
       const sameEl = document.getElementById('m-billing-same');
@@ -1877,6 +1909,24 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     function saveCustomer(id) {
       const c = state.customers.find(x => String(x.id) === String(id));
       if (!c) return;
+      const v25Changes = {};
+      for (const [elId, key, col] of [['m-v25-first','contractorFirstBinRate','ContractorFirstBinRate'],['m-v25-swap','contractorSwapRate','ContractorSwapRate']]) {
+        const el = document.getElementById(elId);
+        if (!el) continue;
+        const raw = el.value.trim();
+        const val = raw === '' ? null : Number(raw);
+        if (val !== null && (!Number.isFinite(val) || val < 0)) {
+          alert('Enter a valid contractor price, or leave it blank to use the Settings default.');
+          return;
+        }
+        const rounded = val === null ? null : Math.round(val * 100) / 100;
+        const previous = c[key] == null ? null : Number(c[key]);
+        if (rounded !== previous || (c.contractorRatesPending && col in c.contractorRatesPending)) {
+          c[key] = rounded;
+          v25Changes[col] = rounded;
+        }
+      }
+      if (Object.keys(v25Changes).length) c.contractorRatesPending = Object.assign({}, c.contractorRatesPending || {}, v25Changes);
       c.phone = document.getElementById('m-phone').value;
       c.email = document.getElementById('m-email').value;
       c.preferredContact = document.getElementById('m-contact')?.value || 'Phone';
@@ -1906,7 +1956,27 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         }
       }
       save();
-      saveCustomerToDb(c);
+      const v25Saved = saveCustomerToDb(c);
+      if (c.contractorRatesPending) {
+        const pending = Object.assign({}, c.contractorRatesPending);
+        Promise.resolve(v25Saved).then(async ok => {
+          if (!ok) return;
+          try {
+            const { data, error } = await sb.from('Customers').update(pending).eq('id', c.id).select('id');
+            if (error) throw error;
+            if (!data || !data.length) throw new Error('Customer was not updated.');
+            Object.keys(pending).forEach(k => {
+              if (c.contractorRatesPending && c.contractorRatesPending[k] === pending[k]) delete c.contractorRatesPending[k];
+            });
+            if (c.contractorRatesPending && !Object.keys(c.contractorRatesPending).length) delete c.contractorRatesPending;
+            save();
+            if (typeof v20MountJobButtons === 'function') v20MountJobButtons();
+          } catch (e) {
+            console.error('Contractor pricing save failed', e);
+            alert('Contractor pricing was not saved to the database: ' + (e.message || e) + '. Open the customer and save again.');
+          }
+        });
+      }
       closeModal();
       renderCustomers();
     }
@@ -1977,7 +2047,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         Name: q.name,
         Phone: q.phone || '',
         Address: '',
-        Package: 'Standard 5-Day',
+        Package: /\bcontractor\b/i.test(String(q.note || '')) ? 'Contractor' : 'Standard 5-Day',
         Date: new Date().toISOString().split('T')[0],
         Total: parseFloat(q.amount) || 0,
         Status: 'Scheduled',
@@ -2080,7 +2150,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         const countedJobs = jobs.filter(j => !isCancelledJob(j));
         c.jobCount = jobs.length;
         c.totalSpent = jobs.reduce((s, j) => s + (parseFloat(j.total) || 0), 0);
-        c.totalWeight = countedJobs.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
+        c.totalWeight = countedJobs.reduce((s, j) => s + (parseInt(j.weight) || 0), 0) + (typeof v24SwapLbs === 'function' ? v24SwapLbs(countedJobs) : 0);
       });
     }
 
@@ -2308,12 +2378,12 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const openBalances = state.customers.reduce((s,c) => s + (c.balance||0), 0);
       const openQuotes = state.quotes.filter(q => q.status === 'Sent' || q.status === 'Followed Up').length;
       const weighedJobs = state.jobs.filter(j => !isCancelledJob(j));
-      const totalWeightLbs = weighedJobs.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
+      const totalWeightLbs = weighedJobs.reduce((s, j) => s + (parseInt(j.weight) || 0), 0) + (typeof v24SwapLbs === 'function' ? v24SwapLbs(weighedJobs) : 0);
       const totalWeightTons = (totalWeightLbs / 2000).toFixed(2);
       const nowD = new Date();
       const thisMonth = nowD.getFullYear() + '-' + String(nowD.getMonth() + 1).padStart(2, '0');
       const monthJobs = weighedJobs.filter(j => String(j.pickupDate || j.date || '').slice(0, 7) === thisMonth);
-      const monthWeightLbs = monthJobs.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
+      const monthWeightLbs = monthJobs.reduce((s, j) => s + (parseInt(j.weight) || 0), 0) + (typeof v24PeriodSwapLbs === 'function' ? v24PeriodSwapLbs('month', thisMonth, thisMonth.slice(0, 4)) : 0);
       const monthWeightTons = (monthWeightLbs / 2000).toFixed(2);
       const weighedCount = weighedJobs.filter(j => (parseInt(j.weight) || 0) > 0).length;
       document.getElementById('reports-content').innerHTML = weightTotalsCard('sm:col-span-3') + `
@@ -3480,7 +3550,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const dumpSales = dump.reduce((s, j) => s + junkNum(j.total), 0);
       const junkSales = junk.reduce((s, j) => s + junkNum(j.price), 0);
       const fwSales = fw.reduce((s, j) => s + junkNum(j.total), 0);
-      const lbs = dump.reduce((s, j) => s + (parseInt(j.weight) || 0), 0) + junk.reduce((s, j) => s + (parseInt(j.weight_lbs) || 0), 0);
+      const lbs = dump.reduce((s, j) => s + (parseInt(j.weight) || 0), 0) + junk.reduce((s, j) => s + (parseInt(j.weight_lbs) || 0), 0) + (typeof v24PeriodSwapLbs === 'function' ? v24PeriodSwapLbs(mode, month, year) : 0);
       const units = {};
       fw.forEach(s => { const k = reportUnitKey(s.unit); units[k] = (units[k] || 0) + junkNum(s.quantity); });
       return { dumpSales, junkSales, fwSales, total: dumpSales + junkSales + fwSales, lbs, units, dumpCount: dump.length, junkCount: junk.length, fwCount: fw.length };
@@ -5208,7 +5278,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const d = reportData(mode, month, year);
       const dump = (state.jobs || []).filter(j => !isCancelledJob(j) && reportInPeriod(reportDumpsterDate(j), mode, month, year));
       const junk = junkActive().filter(j => reportInPeriod(String(j.job_date || '').slice(0, 10), mode, month, year));
-      const dumpLbs = dump.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
+      const dumpLbs = dump.reduce((s, j) => s + (parseInt(j.weight) || 0), 0) + (typeof v24PeriodSwapLbs === 'function' ? v24PeriodSwapLbs(mode, month, year) : 0);
       const junkLbs = junk.reduce((s, j) => s + (parseInt(j.weight_lbs) || 0), 0);
       const dumpLand = dumpLbs / 2000 * LANDFILL_COST_PER_TON;
       const junkLand = junkLbs / 2000 * LANDFILL_COST_PER_TON;
@@ -5560,6 +5630,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               extra_day_rate: row.extra_day_rate != null ? Number(row.extra_day_rate) : 15,
               landfill_rate: row.landfill_rate != null ? Number(row.landfill_rate) : 59.50
             };
+            if (typeof v24LoadSettings === 'function') v24LoadSettings(row, v20Settings);
           }
           if (!invRes.error && invRes.data) v20Invoices = invRes.data;
           if (!expRes.error && expRes.data) v20Expenses = expRes.data;
@@ -5591,6 +5662,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
     function v20JobEndDate(j) {
       if (!j || !j.date) return '';
+      if (String(j.package || '').trim().toLowerCase() === 'contractor' && typeof v24Current === 'function') {
+        const p = v24Current(j);
+        return p.end ? v20AddDays(p.end, parseInt(j.extraDays) || 0) : '';
+      }
       const base = v20PackageDays(j.package);
       const extra = parseInt(j.extraDays) || 0;
       return v20AddDays(String(j.date).slice(0, 10), base + extra);
@@ -5872,7 +5947,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         const description = row.querySelector('[data-l="desc"]').value.trim();
         const qty = v20Num(row.querySelector('[data-l="qty"]').value);
         const rate = v20Num(row.querySelector('[data-l="rate"]').value);
-        return { description, qty, rate, amount: v20Round(qty * rate) };
+        const item = { description, qty, rate, amount: v20Round(qty * rate) };
+        const key = row.getAttribute('data-v24-key');
+        if (key) item.contractor_key = key;
+        return item;
       }).filter(it => it.description || it.amount > 0);
     }
     function v20RecalcInvForm() {
@@ -5929,6 +6007,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       }
       v20Busy = true;
       try {
+        const duplicate = await v24CheckInvoice(row, v20InvEditing);
+        if (duplicate) throw new Error(duplicate);
         const q = v20InvEditing
           ? sb.from('oak_invoices').update(row).eq('id', v20InvEditing)
           : sb.from('oak_invoices').insert([row]);
@@ -6334,7 +6414,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const d = reportData(mode, month, year);
       const dump = (state.jobs || []).filter(j => !isCancelledJob(j) && reportInPeriod(reportDumpsterDate(j), mode, month, year));
       const junk = junkActive().filter(j => reportInPeriod(String(j.job_date || '').slice(0, 10), mode, month, year));
-      const dumpLbs = dump.reduce((s, j) => s + (parseInt(j.weight) || 0), 0);
+      const dumpLbs = dump.reduce((s, j) => s + (parseInt(j.weight) || 0), 0) + (typeof v24PeriodSwapLbs === 'function' ? v24PeriodSwapLbs(mode, month, year) : 0);
       const junkLbs = junk.reduce((s, j) => s + (parseInt(j.weight_lbs) || 0), 0);
       const exp = v20ExpensesForPeriod(mode, month, year);
       const rate = v20LandfillRate();
@@ -6517,7 +6597,9 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       pickup: 'bg-amber-900/70 text-amber-200 border-amber-700',
       swap: 'bg-purple-900/70 text-purple-200 border-purple-700',
       junk: 'bg-cyan-900/70 text-cyan-200 border-cyan-700',
-      firewood: 'bg-orange-900/70 text-orange-200 border-orange-700'
+      firewood: 'bg-orange-900/70 text-orange-200 border-orange-700',
+      rental: 'bg-green-900/70 text-green-100 border-green-500',
+      overdue: 'bg-red-950/80 text-red-200 border-red-500'
     };
     function v20OpenJobByRef(kind, ref) {
       if (kind === 'dumpster') {
@@ -6537,9 +6619,9 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const host = document.getElementById('v20-calendar-body');
       if (!host) return;
       if (!v20CalAnchor) v20CalAnchor = v20Today();
-      const events = v20CollectEvents();
+      const events = v20CollectEvents().filter(ev => ev.type !== 'delivery' && ev.type !== 'swap').concat(v24CalendarEvents());
+      const rentals = v23RentalBlocks();
       const byDate = {};
-      events.forEach(ev => { (byDate[ev.date] = byDate[ev.date] || []).push(ev); });
       const parts = v20CalAnchor.split('-').map(Number);
       const anchor = new Date(parts[0], parts[1] - 1, parts[2]);
       const today = v20Today();
@@ -6564,12 +6646,44 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           days.push({ ymd, dayNum: d.getDate(), inMonth: d.getMonth() === anchor.getMonth() });
         }
       }
-      const evBtn = ev =>
-        '<button type="button" data-v20-open-kind="' + ev.kind + '" data-v20-open-ref="' + v20Esc(ev.ref) + '" class="block w-full text-left px-1.5 py-1 rounded border text-[11px] leading-tight ' + (V20_EV_COLOR[ev.type] || '') + '">' +
-        '<b>' + v20Esc(ev.label) + '</b> ' + v20Esc(ev.title) + (ev.bin ? ' <span class="opacity-80">(' + v20Esc(ev.bin) + ')</span>' : '') + '</button>';
+      // Add rentals across every visible day, including days after the delivery.
+      days.forEach(day => {
+        const list = [];
+        rentals.forEach(r => {
+          if (day.ymd >= r.start && day.ymd <= r.end) {
+            list.push({
+              date: day.ymd, type: r.kind === 'overdue' ? 'overdue' : 'rental',
+              label: '', title: r.fullTitle, address: r.address, phone: r.phone,
+              bin: '', kind: 'dumpster', ref: r.ref, notes: '', rental: r
+            });
+          }
+        });
+        byDate[day.ymd] = list.concat(events.filter(ev => ev.date === day.ymd));
+      });
+
+      const evBtn = ev => {
+        if (ev.type === 'swap' || ev.type === 'monthEnd') {
+          const smallMonth = v20CalMode === 'month';
+          const name = smallMonth ? String(ev.title || '').split(/\s+/)[0] : ev.title;
+          return '<button type="button" data-v24-cal="' + ev.type + '" data-v20-open-kind="' + ev.kind + '" data-v20-open-ref="' + v20Esc(ev.ref) + '" title="' + v20Esc(ev.label + ': ' + ev.title + (ev.bin ? ' (' + ev.bin + ')' : '')) + '" class="block w-full text-left rounded ' + (smallMonth ? 'px-0.5 text-[9px]' : (ev.type === 'monthEnd' ? 'px-1.5 text-[10px]' : 'px-1.5 py-1 border text-[11px]')) + ' leading-tight ' + (V20_EV_COLOR[ev.type] || '') + '" style="overflow-wrap:anywhere;min-width:0"><b>' + v20Esc(ev.label) + '</b> ' + v20Esc(name) + (!smallMonth && ev.bin ? ' (' + v20Esc(ev.bin) + ')' : '') + '</button>';
+        }
+        if (ev.rental) {
+          const r = ev.rental;
+          const month = v20CalMode === 'month';
+          const short = month
+            ? '<span class="block font-bold" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + v20Esc(String(r.name).split(/\s+/)[0].replace(/[()]/g, '') || r.name) + '</span>' +
+              (r.bin || r.kind === 'overdue' ? '<span class="block" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:9px">' + v20Esc(r.bin.replace(/^BIN[- ]?/i, 'Bin ')) + (r.kind === 'overdue' && !r.bin ? 'Late' : '') + '</span>' : '') +
+              (r.kind === 'overdue' && r.bin ? '<span class="block" style="font-size:9px">Late</span>' : '') +
+              (r.monthLabel ? '<span class="block" style="font-size:8px;line-height:1.1">' + v20Esc(r.monthLabel.replace('Month: ', '')) + '</span>' : '')
+            : v20Esc(r.fullTitle) + '<span class="block text-[10px] opacity-80 mt-0.5">' + v20Esc(v20DateText(r.start)) + ' – ' + v20Esc(v20DateText(r.end)) + (r.address ? ' • ' + v20Esc(r.address) : '') + '</span>';
+          return '<button type="button" data-v23-rental="' + v20Esc(r.ref) + '" data-v20-open-kind="dumpster" data-v20-open-ref="' + v20Esc(r.ref) + '" title="' + v20Esc(r.fullTitle) + '" aria-label="' + v20Esc(r.fullTitle) + '" class="block w-full text-left rounded border-l-4 ' + (month ? 'text-[10px] py-0.5' : 'text-xs px-1.5 py-1') + ' leading-tight ' + V20_EV_COLOR[ev.type] + '" style="overflow-wrap:anywhere;min-width:0">' + short + '</button>';
+        }
+        return '<button type="button" data-v20-open-kind="' + ev.kind + '" data-v20-open-ref="' + v20Esc(ev.ref) + '" class="block w-full text-left px-1.5 py-1 rounded border text-[11px] leading-tight ' + (V20_EV_COLOR[ev.type] || '') + '" style="overflow-wrap:anywhere;min-width:0">' +
+          '<b>' + v20Esc(ev.label) + '</b> ' + v20Esc(ev.title) + (ev.bin ? ' <span class="opacity-80">(' + v20Esc(ev.bin) + ')</span>' : '') + '</button>';
+      };
 
       const legend = '<div class="flex flex-wrap gap-1.5 text-[11px]">' +
-        Object.entries({ delivery: 'Delivery', pickup: 'Pickup', swap: 'Swap', junk: 'Junk', firewood: 'Firewood' })
+        Object.entries({ rental: 'On site', overdue: 'Overdue rental', pickup: 'Pickup', swap: 'Swap', monthEnd: 'Month ends', junk: 'Junk', firewood: 'Firewood' })
           .map(([k, l]) => '<span class="px-2 py-0.5 rounded border ' + V20_EV_COLOR[k] + '">' + l + '</span>').join('') + '</div>';
 
       const body = v20CalMode === 'week'
@@ -6580,11 +6694,11 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
               (list.length ? '<div class="space-y-1">' + list.map(evBtn).join('') + '</div>' : '<div class="text-xs text-stone-500">Nothing scheduled</div>') +
             '</div>';
           }).join('') + '</div>'
-        : '<div class="grid grid-cols-7 gap-1 text-[11px]">' +
+        : '<div class="grid gap-0.5 text-[11px]" style="grid-template-columns:repeat(7,minmax(0,1fr))">' +
             ['Su','Mo','Tu','We','Th','Fr','Sa'].map(w => '<div class="text-center text-stone-400 font-bold py-1">' + w + '</div>').join('') +
             days.map(day => {
               const list = byDate[day.ymd] || [];
-              return '<div class="min-h-[68px] p-1 rounded border ' + (day.ymd === today ? 'border-[#A3C78C] bg-[#232B21]' : 'border-[#3B5030] bg-[#1A2018]') + (day.inMonth ? '' : ' opacity-45') + ' space-y-1" data-v20-cal-day="' + day.ymd + '">' +
+              return '<div class="min-h-[68px] min-w-0 p-0.5 rounded border ' + (day.ymd === today ? 'border-[#A3C78C] bg-[#232B21]' : 'border-[#3B5030] bg-[#1A2018]') + (day.inMonth ? '' : ' opacity-45') + ' space-y-1" data-v20-cal-day="' + day.ymd + '">' +
                 '<div class="text-[10px] font-bold">' + day.dayNum + '</div>' +
                 list.map(evBtn).join('') +
               '</div>';
@@ -6774,9 +6888,11 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         updated_at: new Date().toISOString()
       };
       try {
+        await v24SaveContractorSettings(row);
         const { error } = await sb.from('oak_admin_settings').upsert([row], { onConflict: 'id' }).select();
         if (error) throw error;
-        v20Settings = { google_review_url: row.google_review_url, default_pay_url: row.default_pay_url, extra_day_rate: row.extra_day_rate, landfill_rate: row.landfill_rate };
+        const savedSettings = { google_review_url: row.google_review_url, default_pay_url: row.default_pay_url, extra_day_rate: row.extra_day_rate, landfill_rate: row.landfill_rate };
+        v20Settings = v24LoadSettings(row, savedSettings);
         (state.jobs || []).forEach(j => recalcJobFees(j));
         document.getElementById('v20-settings-modal').classList.add('hidden');
         v20RenderAll();
@@ -6810,6 +6926,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           else card.appendChild(bar);
         }
         if (bar.innerHTML !== html) bar.innerHTML = html;
+        if (typeof v24MountBar === 'function') v24MountBar(bar, kind, ref);
       };
       document.querySelectorAll('#jobs-list > div').forEach(card => {
         const btn = card.querySelector('button[onclick^="editJob("]');
@@ -7001,6 +7118,713 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
     v20EnsureUI();
     if (v20SignedIn()) v20LoadAll();
+
+
+    // ===== v22: Private calendar subscription link (Apple Calendar) =====
+    const V22_FEED_BASE = SUPABASE_URL + '/functions/v1/oak-calendar';
+    let v22CalToken = '';
+    let v22CalTokenError = '';
+
+    function v22NewCalendarToken() {
+      const a = new Uint8Array(32);
+      crypto.getRandomValues(a);
+      return Array.from(a, b => b.toString(16).padStart(2, '0')).join('');
+    }
+    function v22HttpsLink() { return v22CalToken ? V22_FEED_BASE + '?token=' + v22CalToken : ''; }
+    function v22WebcalLink() { return v22HttpsLink().replace(/^https:\/\//, 'webcal://'); }
+    function v22ShareText() {
+      return 'Oak & Iron jobs calendar (updates automatically):\n' + v22WebcalLink() +
+        '\n\nOn iPhone: tap the link, then tap Subscribe. On a Mac: click the link and confirm Subscribe.';
+    }
+
+    async function v22LoadCalendarToken() {
+      if (!v20SignedIn()) return;
+      try {
+        const { data, error } = await sb.from('oak_calendar_feed').select('token').eq('id', 1);
+        if (error) throw error;
+        if (data && data.length && data[0].token) {
+          v22CalToken = String(data[0].token);
+        } else {
+          const t = v22NewCalendarToken();
+          const ins = await sb.from('oak_calendar_feed').insert([{ id: 1, token: t }]).select('token');
+          if (ins.error) throw ins.error;
+          v22CalToken = (ins.data && ins.data[0] && ins.data[0].token) || t;
+        }
+        v22CalTokenError = '';
+      } catch (e) {
+        v22CalTokenError = 'Could not load the calendar link: ' + (e.message || e);
+      }
+      v22RenderCalendarLink();
+    }
+
+    function v22CalendarSectionHtml() {
+      const btn = 'px-3 py-2 rounded text-xs font-bold border ';
+      return '<div id="v22-cal-section" class="pt-3 mt-1 border-t border-[#3B5030] space-y-2" data-v22-cal-section>' +
+        '<div class="font-bold text-sm text-white">Calendar link</div>' +
+        '<p class="text-[11px] text-stone-400">Private subscription link for Apple Calendar (or Google Calendar). Anyone with this link can see job names, addresses, phones and notes, so only share it with Haylie or people you trust.</p>' +
+        '<div id="v22-cal-status" class="text-xs text-stone-400">Loading…</div>' +
+        '<input id="v22-cal-url" type="text" readonly value="" aria-label="Calendar subscription link" class="' + V20_INP + ' text-xs" style="overflow-wrap:anywhere" onclick="this.select()" />' +
+        '<div class="grid grid-cols-2 gap-2">' +
+          '<a id="v22-cal-apple" href="#" class="' + btn + 'text-center bg-[#4A633C] border-[#4A633C] text-white">Add to Apple Calendar</a>' +
+          '<button type="button" id="v22-cal-copy" class="' + btn + 'border-[#3B5030] text-stone-200">Copy link</button>' +
+          '<button type="button" id="v22-cal-share" class="' + btn + 'border-[#3B5030] text-stone-200">Share with Haylie</button>' +
+          '<button type="button" id="v22-cal-reset" class="' + btn + 'border-red-800 text-red-300">Reset link</button>' +
+        '</div>' +
+        '<p class="text-[11px] text-stone-500">Shows each dumpster rental across all days it is on site, pickups, junk removal and firewood deliveries from the last 60 days onward. Calendar apps refresh about every 15 minutes to a few hours.</p>' +
+      '</div>';
+    }
+
+    function v22RenderCalendarLink() {
+      const status = document.getElementById('v22-cal-status');
+      const input = document.getElementById('v22-cal-url');
+      const apple = document.getElementById('v22-cal-apple');
+      if (!status || !input || !apple) return;
+      if (v22CalToken) {
+        input.value = v22HttpsLink();
+        apple.setAttribute('href', v22WebcalLink());
+        status.textContent = 'Ready to subscribe.';
+        status.className = 'text-xs text-[#A3C78C]';
+      } else {
+        input.value = '';
+        apple.setAttribute('href', '#');
+        status.textContent = v22CalTokenError || 'Loading…';
+        status.className = 'text-xs ' + (v22CalTokenError ? 'text-red-400' : 'text-stone-400');
+      }
+    }
+
+    const v22OrigOpenSettings = v20OpenSettings;
+    window.v20OpenSettings = v20OpenSettings = function() {
+      v22OrigOpenSettings();
+      const modal = document.getElementById('v20-settings-modal');
+      if (!modal) return;
+      const panel = modal.firstElementChild;
+      if (panel) {
+        panel.classList.add('max-h-[90vh]', 'overflow-y-auto');
+        if (!document.getElementById('v22-cal-section')) panel.insertAdjacentHTML('beforeend', v22CalendarSectionHtml());
+      }
+      v22RenderCalendarLink();
+      if (!v22CalToken) v22LoadCalendarToken();
+    };
+
+    async function v22CopyCalendarLink() {
+      if (!v22CalToken) { v20Toast('Calendar link is not loaded yet.', true); return; }
+      await gvCopy(v22HttpsLink(), 'Calendar link copied');
+    }
+    async function v22ShareCalendarLink() {
+      if (!v22CalToken) { v20Toast('Calendar link is not loaded yet.', true); return; }
+      const text = v22ShareText();
+      if (navigator.share) {
+        try { await navigator.share({ title: 'Oak & Iron jobs calendar', text }); return; }
+        catch (e) { if (e && e.name === 'AbortError') return; }
+      }
+      await gvCopy(text, 'Calendar invite copied — paste it into a text to Haylie');
+    }
+    async function v22ResetCalendarLink() {
+      if (!v20SignedIn()) return;
+      if (!confirm('Reset the calendar link?\n\nThe old link will stop working. Any calendar already subscribed (yours or Haylie\'s) must subscribe again with the new link.')) return;
+      const t = v22NewCalendarToken();
+      try {
+        const { data, error } = await sb.from('oak_calendar_feed').update({ token: t, updated_at: new Date().toISOString() }).eq('id', 1).select('token');
+        if (error) throw error;
+        if (!data || !data.length) throw new Error('The link was not changed.');
+        v22CalToken = String(data[0].token);
+        v22CalTokenError = '';
+        v22RenderCalendarLink();
+        v20Toast('Calendar link reset. Old subscriptions stopped working.');
+      } catch (e) {
+        v22CalTokenError = 'Could not reset the calendar link: ' + (e.message || e);
+        v22RenderCalendarLink();
+      }
+    }
+
+    document.addEventListener('click', e => {
+      const t = e.target.closest && e.target.closest('#v22-cal-copy,#v22-cal-share,#v22-cal-reset,#v22-cal-apple');
+      if (!t) return;
+      if (t.id === 'v22-cal-apple') { if (!v22CalToken) e.preventDefault(); return; }
+      e.preventDefault();
+      if (t.id === 'v22-cal-copy') v22CopyCalendarLink();
+      else if (t.id === 'v22-cal-share') v22ShareCalendarLink();
+      else if (t.id === 'v22-cal-reset') v22ResetCalendarLink();
+    });
+
+    if (v20SignedIn()) v22LoadCalendarToken();
+    const v22AdminView = document.getElementById('admin-view');
+    if (v22AdminView) {
+      new MutationObserver(() => { if (v20SignedIn() && !v22CalToken) v22LoadCalendarToken(); })
+        .observe(v22AdminView, { attributes: true, attributeFilter: ['class'] });
+    }
+
+    const v22Gear = document.getElementById('v20-settings-btn');
+    if (v22Gear) v22Gear.onclick = v20OpenSettings;
+
+
+    // ===== v23: Multi-day dumpster rental blocks =====
+
+    // @ts-nocheck
+    function rentalBlock(date, pkg, extraDays, pickup, status, completedDate, today) {
+      const st = String(status || '').trim().toLowerCase();
+      const done = ['complete', 'completed', 'picked up', 'picked-up', 'picked_up', 'pickedup'].includes(st);
+      const contractor = String(pkg || '').toLowerCase().includes('contractor');
+      let end = '';
+      let kind = 'normal';
+      const plus = days => {
+        const p = date.split('-').map(Number);
+        return new Date(Date.UTC(p[0], p[1] - 1, p[2] + days)).toISOString().slice(0, 10);
+      };
+      const fromToday = days => {
+        const p = today.split('-').map(Number);
+        return new Date(Date.UTC(p[0], p[1] - 1, p[2] + days)).toISOString().slice(0, 10);
+      };
+      if (pickup) {
+        end = pickup;
+      } else if (done) {
+        if (completedDate) end = completedDate;
+        else if (contractor) end = today;
+        else end = plus(v20PackageDays(pkg) + (parseInt(extraDays) || 0));
+      } else if (contractor) {
+        end = fromToday(60);
+        kind = 'open';
+      } else {
+        end = plus(v20PackageDays(pkg) + (parseInt(extraDays) || 0));
+        if (today > end) {
+          end = today;
+          kind = 'overdue';
+        }
+      }
+      if (end < date) end = date;
+      return { start: date, end: end, kind: kind };
+    }
+    function rentalTitle(name, bin, pkg, kind, swap) {
+      const p = String(pkg || '').trim().replace(/^Standard\s+(5[- ]Day)$/i, '5-Day').replace(/^Extended\s+(10[- ]Day)$/i, '10-Day');
+      return (kind === 'open' ? 'On site (until picked up): ' : 'On site: ') + name +
+        (bin ? ' (' + bin + ')' : '') + (p ? ' • ' + p : '') +
+        (swap ? ' • Swap' : '') + (kind === 'overdue' ? ' (overdue)' : '');
+    }
+
+    function v23RentalBlocks() {
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      const out = [];
+      (state.jobs || []).forEach(j => {
+        if (isCancelledJob(j) || !j.date) return;
+        const date = String(j.date).slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+        const f = (typeof feesStore !== 'undefined' && feesStore[j.id]) || {};
+        const pickup = j.pickupDate ? String(j.pickupDate).slice(0, 10) : '';
+        const completedDate = f.completedDate ? String(f.completedDate).slice(0, 10) : '';
+        const block = rentalBlock(date, j.package, j.extraDays, pickup, j.status, completedDate, today);
+        let bin = j.bin && j.bin !== '—' ? String(j.bin) : '';
+        if (!bin) {
+          const linked = (state.bins || []).find(b => b.jobId != null && String(b.jobId) === String(j.id));
+          if (linked) bin = String(linked.id);
+        }
+        const name = j.name || 'Dumpster';
+        const swap = /\bswap\b/i.test((j.notes || '') + ' ' + (j.recurringNotes || ''));
+        out.push(Object.assign(block, {
+          ref: String(j.id), name, bin, address: j.address || '', phone: j.phone || '',
+          fullTitle: rentalTitle(name, bin, j.package, block.kind, swap)
+        }));
+      });
+      return out;
+    }
+
+
+    // ===== v24: Contractor monthly rentals and swaps =====
+    let v24Data = {};
+    let v24Chain = Promise.resolve();
+    let v24Loaded = false;
+
+    function v24IsContractor(j) { return !!j && String(j.package || '').trim().toLowerCase() === 'contractor'; }
+    function v24Active(j) { return v24IsContractor(j) && !isCompletedJob(j) && !isCancelledJob(j); }
+    function v24Valid(d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')); }
+    function v24AddMonth(d, n) {
+      if (!v24Valid(d)) return '';
+      const [y, m, day] = d.split('-').map(Number);
+      const first = new Date(Date.UTC(y, m - 1 + (n == null ? 1 : n), 1));
+      const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+      return first.getUTCFullYear() + '-' + String(first.getUTCMonth() + 1).padStart(2, '0') + '-' + String(Math.min(day, last)).padStart(2, '0');
+    }
+    function v24Job(id) { return (state.jobs || []).find(j => String(j.id) === String(id)); }
+    function v24Swaps(j) {
+      if (!j || typeof v24Data === 'undefined') return [];
+      const d = v24Data[String(j.id)];
+      return d && Array.isArray(d.swaps) ? d.swaps : [];
+    }
+    function v24SwapLbs(list) {
+      return list.reduce((sum, x) => sum + v24Swaps(x).reduce((s, w) => s + (Math.round(Number(w.weight_lbs)) || 0), 0), 0);
+    }
+    function v24PeriodSwapLbs(mode, month, year) {
+      return (state.jobs || []).filter(j => !isCancelledJob(j)).reduce((sum, j) =>
+        sum + v24Swaps(j).filter(w => reportInPeriod(w.date, mode, month, year)).reduce((s, w) => s + (Math.round(Number(w.weight_lbs)) || 0), 0), 0);
+    }
+    function v24Current(j) {
+      if (!j) return { start: '', end: '' };
+      const d = v24Data[String(j.id)];
+      const swaps = v24Swaps(j);
+      const start = d && d.start ? String(d.start).slice(0, 10) :
+        (swaps.length ? swaps[swaps.length - 1].date : String(j.date || '').slice(0, 10));
+      return { start, end: v24AddMonth(start) };
+    }
+    function v24Serial(fn) {
+      const next = v24Chain.then(fn, fn);
+      v24Chain = next.catch(() => {});
+      return next;
+    }
+    function v24Remember(id, row) {
+      v24Data[String(id)] = {
+        start: row && row.contractor_period_start ? String(row.contractor_period_start).slice(0, 10) : '',
+        swaps: row && Array.isArray(row.contractor_swaps) ? row.contractor_swaps : []
+      };
+    }
+    async function v24Write(id, change) {
+      const key = String(id);
+      const res = await sb.from('oak_booking_extras').select('booking_id,contractor_period_start,contractor_period_end,contractor_swaps').eq('booking_id', Number(id));
+      if (res.error) throw res.error;
+      const row = res.data && res.data[0];
+      const current = {
+        start: row && row.contractor_period_start ? String(row.contractor_period_start).slice(0, 10) : '',
+        swaps: row && Array.isArray(row.contractor_swaps) ? row.contractor_swaps.slice() : []
+      };
+      const next = change(current);
+      if (!next) { v24Remember(id, row); return; }
+      const patch = {
+        contractor_period_start: next.start,
+        contractor_period_end: v24AddMonth(next.start),
+        contractor_swaps: next.swaps,
+        updated_at: new Date().toISOString()
+      };
+      let out;
+      if (row) out = await sb.from('oak_booking_extras').update(patch).eq('booking_id', Number(id)).select('booking_id,contractor_period_start,contractor_period_end,contractor_swaps');
+      else out = await sb.from('oak_booking_extras').insert([Object.assign({ booking_id: Number(id) }, patch)]).select('booking_id,contractor_period_start,contractor_period_end,contractor_swaps');
+      if (out.error) throw out.error;
+      if (!out.data || !out.data.length) throw new Error('Contractor rental was not saved.');
+      v24Remember(key, out.data[0]);
+    }
+
+    async function v24Sync(opts) {
+      if (!v20SignedIn()) return;
+      opts = opts || {};
+      return v24Serial(async () => {
+        try {
+          const res = await sb.from('oak_booking_extras').select('booking_id,contractor_period_start,contractor_period_end,contractor_swaps');
+          if (res.error) throw res.error;
+          const map = {};
+          (res.data || []).forEach(r => {
+            map[String(r.booking_id)] = {
+              start: r.contractor_period_start ? String(r.contractor_period_start).slice(0, 10) : '',
+              swaps: Array.isArray(r.contractor_swaps) ? r.contractor_swaps : []
+            };
+          });
+          v24Data = map;
+          v24Loaded = true;
+          for (const j of state.jobs || []) {
+            if (!v24IsContractor(j) || isCancelledJob(j)) continue;
+            const delivery = String(j.date || '').slice(0, 10);
+            if (!v24Valid(delivery)) continue;
+            const d = v24Data[String(j.id)];
+            const changedDelivery = opts.editedId != null && String(opts.editedId) === String(j.id);
+            if (!d || !d.start || (changedDelivery && d.start !== delivery && !(d.swaps || []).length)) {
+              await v24Write(j.id, cur => {
+                if (cur.swaps.length) {
+                  const start = cur.swaps.slice().sort((a, b) => a.date.localeCompare(b.date)).slice(-1)[0].date;
+                  return { start, swaps: cur.swaps };
+                }
+                if (cur.start && !changedDelivery) return null;
+                return { start: delivery, swaps: cur.swaps };
+              });
+            }
+          }
+          v24Refresh();
+        } catch (e) {
+          console.error('Contractor rental sync failed', e);
+          v20Toast('Could not sync contractor rentals: ' + (e.message || e), true);
+        }
+      });
+    }
+
+    function v24Refresh() {
+      try { v20RenderOverdue(); v20MountJobButtons(); v24MountEdit(); } catch (e) { console.error(e); }
+      const cal = document.getElementById('tab-calendar');
+      if (cal && !cal.classList.contains('hidden')) v20RenderCalendarTab();
+      if (typeof refreshWeightTotals === 'function') {
+        const el = document.getElementById('dashboard-weight');
+        if (el) el.innerHTML = weightTotalsCard();
+      }
+    }
+
+    function v24PanelHtml(j, where) {
+      if (!v24IsContractor(j)) return '';
+      const p = v24Current(j);
+      const swaps = v24Swaps(j);
+      const id = v20Esc(j.id);
+      const lbs = v24SwapLbs([j]);
+      const unbilled = v24Unbilled(j);
+      const hasInv = (v20Invoices || []).some(i => i.job_kind === 'dumpster' && String(i.job_ref) === String(j.id));
+      return '<div class="w-full rounded-lg border border-purple-800/70 bg-[#211B28] p-2.5 space-y-1.5 text-xs min-w-0" data-v24-panel="' + id + '">' +
+        '<div class="font-bold text-purple-100" data-v24-period>Current month: ' + v20Esc(v20DateText(p.start)) + ' – ' + v20Esc(v20DateText(p.end)) + '</div>' +
+        '<div class="flex flex-wrap items-center gap-2">' +
+          (v24Active(j) ? '<button type="button" data-v24-record-swap="' + id + '" class="px-3 py-1.5 rounded bg-purple-800 text-white text-xs font-bold">Record Swap</button>' : '') +
+          '<span class="text-stone-300" data-v24-swap-count>' + swaps.length + ' swap' + (swaps.length === 1 ? '' : 's') + (lbs ? ' • ' + (lbs / 2000).toFixed(2) + ' tons' : '') + '</span>' +
+          (where === 'card' && hasInv && unbilled.length ? '<button type="button" data-v20-create-inv="dumpster:' + id + '" class="px-2.5 py-1 rounded border border-[#4A633C] text-[#A3C78C]">New contractor invoice</button>' : '') +
+        '</div>' +
+        (swaps.length ? '<details data-v24-history' + (where === 'edit' || v24OpenHistory[String(j.id) + where] ? ' open' : '') + ' data-v24-where="' + where + '"><summary class="cursor-pointer text-stone-300">Swap history</summary><div class="mt-1 space-y-1">' +
+          swaps.map((w, i) => '<div class="border-t border-purple-900 pt-1 text-stone-300" style="overflow-wrap:anywhere" data-v24-swap="' + v20Esc(w.id) + '"><b>Swap ' + (i + 1) + ':</b> ' + v20Esc(v20DateText(w.date)) +
+            (Number(w.weight_lbs) > 0 ? ' • ' + Number(w.weight_lbs).toLocaleString() + ' lbs (' + (Number(w.weight_lbs) / 2000).toFixed(2) + ' tons)' : ' • no weight') +
+            ' • new month ends ' + v20Esc(v20DateText(v24AddMonth(w.date))) + (w.notes ? '<div class="text-stone-400">' + v20Esc(w.notes) + '</div>' : '') + '</div>').join('') +
+          '</div></details>' : '') +
+      '</div>';
+    }
+    const v24OpenHistory = {};
+    document.addEventListener('toggle', e => {
+      const d = e.target;
+      if (d && d.matches && d.matches('details[data-v24-history]')) {
+        const p = d.closest('[data-v24-panel]');
+        if (p) v24OpenHistory[p.getAttribute('data-v24-panel') + d.getAttribute('data-v24-where')] = d.open;
+      }
+    }, true);
+
+    function v24MountBar(bar, kind, ref) {
+      const j = kind === 'dumpster' ? v24Job(ref) : null;
+      const card = bar && bar.parentElement;
+      if (!card) return;
+      let host = card.querySelector(':scope > [data-v24-host]');
+      const html = j && v24IsContractor(j) ? v24PanelHtml(j, 'card') : '';
+      if (!html) { if (host) host.remove(); return; }
+      if (!host) {
+        host = document.createElement('div');
+        host.setAttribute('data-v24-host', String(ref));
+        card.insertBefore(host, bar);
+      }
+      if (host.getAttribute('data-rendered') !== html) {
+        host.innerHTML = html;
+        host.setAttribute('data-rendered', html);
+      }
+    }
+    let v24EditId = null;
+    function v24MountEdit() {
+      const host = document.getElementById('v24-edit-host');
+      if (!host || v24EditId == null) return;
+      const j = v24Job(v24EditId);
+      const html = j ? v24PanelHtml(j, 'edit') : '';
+      if (host.getAttribute('data-rendered') !== html) {
+        host.innerHTML = html;
+        host.setAttribute('data-rendered', html);
+      }
+    }
+
+    const v24OrigEdit = editJob;
+    window.editJob = editJob = function(id) {
+      const r = v24OrigEdit.apply(this, arguments);
+      v24EditId = id;
+      const box = document.getElementById('contractor-fields');
+      if (box && !document.getElementById('v24-edit-host')) {
+        box.insertAdjacentHTML('afterbegin', '<div id="v24-edit-host"></div>');
+        v24MountEdit();
+      }
+      return r;
+    };
+
+    let v24SwapJob = null;
+    function v24CloseSwap() {
+      const m = document.getElementById('v24-swap-modal');
+      if (m) m.remove();
+      v24SwapJob = null;
+    }
+    function v24OpenSwap(id) {
+      const j = v24Job(id);
+      if (!v24Active(j)) return;
+      if (!v24Loaded) { v20Toast('Contractor data is still loading. Try again in a moment.', true); v24Sync(); return; }
+      v24CloseSwap();
+      v24SwapJob = String(id);
+      const m = document.createElement('div');
+      m.id = 'v24-swap-modal';
+      m.className = 'fixed inset-0 bg-black/80 flex items-center justify-center p-4';
+      m.style.zIndex = '100';
+      const p = v24Current(j);
+      m.innerHTML = '<div class="bg-[#1A2018] p-5 rounded-2xl border border-[#3B5030] w-full max-w-md max-h-[90vh] overflow-y-auto space-y-3">' +
+        '<h3 class="font-black text-lg text-white">Record Swap</h3>' +
+        '<div class="text-xs text-stone-300">' + v20Esc(j.name) + (j.bin && j.bin !== '—' ? ' • ' + v20Esc(j.bin) : '') + '</div>' +
+        '<div class="text-xs text-stone-400">Current month: ' + v20Esc(v20DateText(p.start)) + ' – ' + v20Esc(v20DateText(p.end)) + '</div>' +
+        '<label class="block text-xs text-stone-400">Swap date<input id="v24-swap-date" type="date" value="' + v20Today() + '" min="' + v20Esc(p.start) + '" class="' + V20_INP + ' mt-1" /></label>' +
+        '<div class="text-xs text-[#A3C78C]" id="v24-swap-preview"></div>' +
+        '<div class="text-xs text-stone-400">Weight of hauled-out load (optional)<div class="flex gap-2 mt-1">' +
+          '<input id="v24-swap-weight" type="number" inputmode="decimal" min="0" step="any" aria-label="Swap weight" class="' + V20_INP + '" />' +
+          '<select id="v24-swap-unit" aria-label="Swap weight unit" class="px-2 py-2 rounded bg-[#0F1410] border border-[#3B5030] text-sm text-stone-200"><option value="lbs">lbs</option><option value="tons">tons</option></select>' +
+        '</div></div>' +
+        '<label class="block text-xs text-stone-400">Notes (optional)<textarea id="v24-swap-notes" rows="2" class="' + V20_INP + ' mt-1"></textarea></label>' +
+        '<p id="v24-swap-err" class="hidden text-xs text-red-400"></p>' +
+        '<div class="flex gap-2"><button type="button" id="v24-swap-save" class="flex-1 py-2 rounded bg-purple-800 text-white font-bold text-sm">Save Swap</button>' +
+        '<button type="button" id="v24-swap-cancel" class="px-3 py-2 rounded border border-[#3B5030] text-sm">Cancel</button></div>' +
+      '</div>';
+      document.body.appendChild(m);
+      const preview = () => {
+        const d = document.getElementById('v24-swap-date').value;
+        document.getElementById('v24-swap-preview').textContent = v24Valid(d) ? 'New month: ' + v20DateText(d) + ' – ' + v20DateText(v24AddMonth(d)) : '';
+      };
+      document.getElementById('v24-swap-date').addEventListener('input', preview);
+      document.getElementById('v24-swap-date').addEventListener('change', preview);
+      preview();
+      document.getElementById('v24-swap-cancel').onclick = v24CloseSwap;
+      document.getElementById('v24-swap-save').onclick = v24SaveSwap;
+    }
+    let v24Saving = false;
+    async function v24SaveSwap() {
+      if (v24Saving || !v24SwapJob) return;
+      const id = v24SwapJob;
+      const j = v24Job(id);
+      const err = msg => { const el = document.getElementById('v24-swap-err'); if (el) { el.textContent = msg; el.classList.remove('hidden'); } };
+      if (!v24Active(j)) return err('This contractor job is no longer active.');
+      const date = document.getElementById('v24-swap-date').value;
+      const raw = document.getElementById('v24-swap-weight').value.trim();
+      const unit = document.getElementById('v24-swap-unit').value;
+      const notes = document.getElementById('v24-swap-notes').value.trim();
+      if (!v24Valid(date)) return err('Choose a swap date.');
+      const delivery = String(j.date || '').slice(0, 10);
+      if (date < delivery) return err('The swap date cannot be before the delivery date.');
+      const n = raw === '' ? 0 : Number(raw);
+      if (!Number.isFinite(n) || n < 0) return err('Enter a valid weight.');
+      const lbs = Math.round(unit === 'tons' ? n * 2000 : n);
+      v24Saving = true;
+      const btn = document.getElementById('v24-swap-save');
+      btn.disabled = true;
+      try {
+        const entry = { id: 'sw-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8), date, weight_lbs: lbs, notes, created_at: new Date().toISOString() };
+        await v24Serial(() => v24Write(id, cur => {
+          const prev = cur.start || delivery;
+          if (date < prev) throw new Error('The swap date cannot be before the current month started (' + v20DateText(prev) + ').');
+          return { start: date, swaps: cur.swaps.concat([entry]) };
+        }));
+        v24CloseSwap();
+        v24Refresh();
+        updateClientSpend();
+        refreshWeightTotals();
+        v20Toast('Swap recorded. New month ends ' + v20DateText(v24AddMonth(date)) + '.');
+      } catch (e) {
+        err('Could not save swap: ' + (e.message || e));
+        if (document.getElementById('v24-swap-save')) document.getElementById('v24-swap-save').disabled = false;
+      } finally { v24Saving = false; }
+    }
+    document.addEventListener('click', e => {
+      const b = e.target.closest && e.target.closest('[data-v24-record-swap]');
+      if (b) { e.preventDefault(); v24OpenSwap(b.getAttribute('data-v24-record-swap')); }
+    });
+
+    function v24Customer(j) {
+      if (!j) return null;
+      const list = state.customers || [];
+      if (j.clientId != null && j.clientId !== '') {
+        const linked = list.find(c => String(c.id) === String(j.clientId));
+        if (linked) return linked;
+      }
+      return list.find(c => crmName(c.name) && crmName(c.name) === crmName(j.name)) || null;
+    }
+    function v24Rate(kind, j) {
+      const f = j && typeof feesStore !== 'undefined' ? (feesStore[j.id] || {}) : {};
+      const custom = kind === 'monthly' ? Number(f.contractorMonthly) : Number(f.contractorSwap);
+      if (custom > 0) return custom;
+      const c = j ? v24Customer(j) : null;
+      if (c) {
+        const rate = kind === 'monthly' ? c.contractorFirstBinRate : c.contractorSwapRate;
+        if (rate !== null && rate !== undefined && rate !== '' && Number.isFinite(Number(rate)) && Number(rate) >= 0) return Number(rate);
+      }
+      const v = kind === 'monthly' ? v20Settings.contractor_monthly_rate : v20Settings.contractor_swap_rate;
+      return v != null && Number.isFinite(Number(v)) ? Number(v) : (kind === 'monthly' ? 500 : 375);
+    }
+
+    // Monthly billing: the initial bin at delivery, then another month each time a full month
+    // runs out without a swap. A swap restarts the month but is billed only at the swap rate.
+    function v24Periods(j) {
+      const delivery = String(j.date || '').slice(0, 10);
+      if (!v24Valid(delivery)) return [];
+      const anchors = [{ key: 'initial', start: delivery }];
+      v24Swaps(j).slice().sort((a, b) => a.date.localeCompare(b.date)).forEach(w => anchors.push({ key: 'swap-' + w.id, start: w.date }));
+      let limit = v20Today();
+      if (isCompletedJob(j)) {
+        const f = (typeof feesStore !== 'undefined' && feesStore[j.id]) || {};
+        const ended = String(j.pickupDate || f.completedDate || anchors[anchors.length - 1].start).slice(0, 10);
+        if (ended < limit) limit = ended;
+      }
+      const out = [];
+      anchors.forEach((a, i) => {
+        const nextAnchor = anchors[i + 1] ? anchors[i + 1].start : '';
+        for (let n = (i === 0 ? 0 : 1); n < 600; n++) {
+          const start = v24AddMonth(a.start, n);
+          if (nextAnchor && n > 0 && start >= nextAnchor) break;
+          if (!(i === 0 && n === 0)) {
+            if (start > limit) break;
+            // A rollover ending on the completion day itself is not a new rental day.
+            if (isCompletedJob(j) && n > 0 && start === limit) break;
+          }
+          out.push({ key: 'c' + j.id + ':m:' + a.key + ':' + n, start, end: v24AddMonth(a.start, n + 1) });
+        }
+      });
+      return out;
+    }
+    function v24Billed(invoices) {
+      const set = new Set();
+      (invoices || v20Invoices || []).forEach(inv => (Array.isArray(inv.line_items) ? inv.line_items : []).forEach(l => {
+        if (l && l.contractor_key) set.add(l.contractor_key);
+      }));
+      return set;
+    }
+    function v24Unbilled(j) {
+      if (!v24IsContractor(j)) return [];
+      const billed = v24Billed();
+      const out = [];
+      const monthly = v24Rate('monthly', j), swapRate = v24Rate('swap', j);
+      v24Periods(j).forEach(p => {
+        if (!billed.has(p.key)) out.push({ description: 'Contractor monthly rental (' + v20DateText(p.start) + ' – ' + v20DateText(p.end) + ')' + (j.bin && j.bin !== '—' ? ' • ' + j.bin : ''), qty: 1, rate: monthly, amount: v20Round(monthly), contractor_key: p.key });
+      });
+      v24Swaps(j).forEach((w, i) => {
+        const key = 'c' + j.id + ':s:' + w.id;
+        if (!billed.has(key)) out.push({ description: 'Contractor swap ' + (i + 1) + ' (' + v20DateText(w.date) + ')', qty: 1, rate: swapRate, amount: v20Round(swapRate), contractor_key: key });
+      });
+      return out;
+    }
+
+    const v24OrigDraft = v20JobToInvoiceDraft;
+    window.v20JobToInvoiceDraft = v20JobToInvoiceDraft = function(kind, ref) {
+      const d = v24OrigDraft.apply(this, arguments);
+      if (kind !== 'dumpster') return d;
+      const j = v24Job(ref);
+      if (!v24IsContractor(j)) return d;
+      const previous = (v20Invoices || []).some(i => i.job_kind === 'dumpster' && String(i.job_ref) === String(ref) &&
+        (i.line_items || []).some(l => l && l.contractor_key));
+      const extras = previous ? [] : (d.line_items || []).slice(1);
+      d.line_items = v24Unbilled(j).concat(extras);
+      if (!d.line_items.length) d.line_items = [{ description: '', qty: 1, rate: 0, amount: 0 }];
+      if (previous) { d.status = 'Draft'; d.amount_paid = 0; }
+      return d;
+    };
+    const v24OrigLine = v20InvLineRowHtml;
+    window.v20InvLineRowHtml = v20InvLineRowHtml = function(item) {
+      const html = v24OrigLine.apply(this, arguments);
+      return item && item.contractor_key ? html.replace('data-v20-line>', 'data-v20-line data-v24-key="' + v20Esc(item.contractor_key) + '">') : html;
+    };
+
+    async function v24CheckInvoice(row, editingId) {
+      const keys = (row.line_items || []).map(l => l.contractor_key).filter(Boolean);
+      if (!keys.length) return '';
+      const res = await sb.from('oak_invoices').select('id,invoice_number,line_items');
+      if (res.error) return 'Could not check previous invoices: ' + res.error.message;
+      for (const inv of res.data || []) {
+        if (editingId && String(inv.id) === String(editingId)) continue;
+        for (const l of (Array.isArray(inv.line_items) ? inv.line_items : [])) {
+          if (l && l.contractor_key && keys.includes(l.contractor_key)) {
+            return '"' + l.description + '" is already on invoice #' + inv.invoice_number + '. Remove that line before saving.';
+          }
+        }
+      }
+      return '';
+    }
+
+    function v24CalendarEvents() {
+      const out = [];
+      (state.jobs || []).forEach(j => {
+        if (!v24IsContractor(j) || isCancelledJob(j)) return;
+        const bin = j.bin && j.bin !== '—' ? j.bin : '';
+        const common = { title: j.name || 'Dumpster', address: j.address || '', phone: j.phone || '', bin, kind: 'dumpster', ref: String(j.id) };
+        v24Swaps(j).forEach(w => out.push(Object.assign({}, common, { date: w.date, type: 'swap', label: 'Swap', notes: w.notes || '', contractorEvent: true })));
+        if (v24Active(j)) {
+          const p = v24Current(j);
+          if (p.end) out.push(Object.assign({}, common, { date: p.end, type: 'monthEnd', label: 'Month ends', notes: '', contractorEvent: true }));
+        }
+      });
+      return out;
+    }
+    V20_EV_COLOR.monthEnd = 'bg-stone-800 text-stone-300 border-stone-600';
+
+    // Settings fields are added to the existing settings dialog.
+    const v24OrigSettings = v20OpenSettings;
+    window.v20OpenSettings = v20OpenSettings = function() {
+      const r = v24OrigSettings.apply(this, arguments);
+      const save = document.getElementById('v20-set-save');
+      const err = document.getElementById('v20-set-err');
+      if (save && err && !document.getElementById('v24-set-monthly')) {
+        err.insertAdjacentHTML('beforebegin', '<div class="grid grid-cols-2 gap-2">' +
+          '<label class="block text-xs text-stone-400">Contractor monthly rate ($)<input id="v24-set-monthly" type="number" step="0.01" min="0" value="' + v20Esc(v24Rate('monthly')) + '" class="' + V20_INP + ' mt-1" /></label>' +
+          '<label class="block text-xs text-stone-400">Contractor swap rate ($)<input id="v24-set-swap" type="number" step="0.01" min="0" value="' + v20Esc(v24Rate('swap')) + '" class="' + V20_INP + ' mt-1" /></label>' +
+          '</div><div class="text-[11px] text-stone-500">A custom rate on a job overrides the customer’s contractor pricing, which overrides these Settings defaults.</div>');
+      }
+      return r;
+    };
+    const v24Gear = document.getElementById('v20-settings-btn');
+    if (v24Gear) v24Gear.onclick = v20OpenSettings;
+
+    async function v24SaveContractorSettings(row) {
+      const a = document.getElementById('v24-set-monthly'), b = document.getElementById('v24-set-swap');
+      if (a) {
+        const n = Number(a.value);
+        if (a.value.trim() === '' || !Number.isFinite(n) || n < 0) throw new Error('Enter a valid contractor monthly rate.');
+        row.contractor_monthly_rate = v20Round(n);
+      }
+      if (b) {
+        const n = Number(b.value);
+        if (b.value.trim() === '' || !Number.isFinite(n) || n < 0) throw new Error('Enter a valid contractor swap rate.');
+        row.contractor_swap_rate = v20Round(n);
+      }
+    }
+    function v24LoadSettings(row, target) {
+      target.contractor_monthly_rate = row.contractor_monthly_rate != null ? Number(row.contractor_monthly_rate) : (v20Settings.contractor_monthly_rate != null ? v20Settings.contractor_monthly_rate : 500);
+      target.contractor_swap_rate = row.contractor_swap_rate != null ? Number(row.contractor_swap_rate) : (v20Settings.contractor_swap_rate != null ? v20Settings.contractor_swap_rate : 375);
+      return target;
+    }
+
+    const v24OrigLoad = loadBookings;
+    window.loadBookings = loadBookings = async function(...args) {
+      const r = await v24OrigLoad.apply(this, args);
+      await v24Sync();
+      return r;
+    };
+    const v24OrigSync = syncSharedData;
+    window.syncSharedData = syncSharedData = async function(...args) {
+      const r = await v24OrigSync.apply(this, args);
+      if (typeof v24Data !== 'undefined' && v24Loaded) setTimeout(() => v24Sync(), 0);
+      return r;
+    };
+    const v24OrigSaveEdit = saveJobEdit;
+    window.saveJobEdit = saveJobEdit = async function(id) {
+      const r = await v24OrigSaveEdit.apply(this, arguments);
+      await v24Sync({ editedId: id });
+      return r;
+    };
+
+    // Show the initial rental month on the add-job form when Contractor is selected.
+    const v24AddPkg = document.getElementById('job-package');
+    const v24AddDate = document.getElementById('job-date');
+    if (v24AddPkg && v24AddDate) {
+      const hint = document.createElement('div');
+      hint.id = 'v24-add-preview';
+      hint.className = 'hidden rounded border border-purple-800 bg-[#211B28] px-2.5 py-1.5 text-xs text-purple-100';
+      v24AddPkg.parentElement.insertAdjacentElement('afterend', hint);
+      const show = () => {
+        const d = v24AddDate.value || v20Today();
+        const on = v24AddPkg.value === 'Contractor' && v24Valid(d);
+        hint.classList.toggle('hidden', !on);
+        hint.textContent = on ? 'Contractor month: ' + v20DateText(d) + ' – ' + v20DateText(v24AddMonth(d)) : '';
+      };
+      v24AddPkg.addEventListener('change', show);
+      v24AddDate.addEventListener('change', show);
+      v24AddDate.addEventListener('input', show);
+      show();
+    }
+    if (v20SignedIn() && (state.jobs || []).length) v24Sync();
+
+    const v24OrigRentalBlocks = v23RentalBlocks;
+    window.v23RentalBlocks = v23RentalBlocks = function() {
+      const out = v24OrigRentalBlocks.apply(this, arguments);
+      const md = d => { const p = String(d || '').split('-'); return p.length === 3 ? Number(p[1]) + '/' + Number(p[2]) : ''; };
+      out.forEach(r => {
+        const j = v24Job(r.ref);
+        if (v24IsContractor(j)) {
+          const p = v24Current(j);
+          if (p.start && p.end) {
+            r.monthLabel = 'Month: ' + md(p.start) + ' – ' + md(p.end);
+            r.fullTitle += ' • ' + r.monthLabel;
+          }
+        }
+      });
+      return out;
+    };
 
 </script>
 </body>
