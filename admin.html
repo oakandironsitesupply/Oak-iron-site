@@ -333,6 +333,188 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
   </div>
 
   <script>
+
+// ===== CRM v26: defer destructive renders while the user is editing =====
+window.v26 = (() => {
+  const pending = new Map();
+  const fields = new Map();
+  const registry = new Map();
+  let timer = null, pointerDown = false, pointerAt = 0;
+  const $ = id => document.getElementById(id);
+  const isField = el => !!el && el.nodeType === 1 && (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable) &&
+    !(el.tagName === 'INPUT' && ['hidden','button','submit','reset'].includes(el.type));
+  const visible = el => !!el && el.isConnected && !el.closest('.hidden,[hidden]') && el.style.display !== 'none';
+  function value(el) {
+    if (el.type === 'checkbox' || el.type === 'radio') return String(el.checked);
+    if (el.type === 'file') return Array.from(el.files || []).map(f => f.name + ':' + f.size + ':' + f.lastModified).join('|');
+    return String(el.value ?? '');
+  }
+  function defaultValue(el) {
+    if (el.type === 'checkbox' || el.type === 'radio') return String(el.defaultChecked);
+    if (el.type === 'file') return '';
+    if (el.tagName === 'SELECT') {
+      const opts = Array.from(el.options);
+      const chosen = opts.filter(o => o.defaultSelected);
+      return chosen.length ? chosen[chosen.length - 1].value : (opts[0] ? opts[0].value : '');
+    }
+    return String(el.defaultValue ?? '');
+  }
+  function filter(el) {
+    if (!isField(el)) return false;
+    if (/^(tt-filter-|v20-exp-fmonth$|v20-exp-fcat$|report-month$|report-year$|v20-today-picker$)/.test(el.id || '')) return true;
+    const on = (el.getAttribute('onchange') || '') + ' ' + (el.getAttribute('oninput') || '');
+    return /^(setReportYear|setReportMonth|setReportMode)\(/.test(on.trim());
+  }
+  function immediate(el) {
+    if (!isField(el)) return false;
+    const on = (el.getAttribute('onchange') || '').trim();
+    return /^(assignBin|updateFees|updateQuoteStatus|uploadScaleReceipt)\(/.test(on);
+  }
+  function preservedSelector(el) {
+    return !!el && (el.matches('[data-tt-task],[data-tt-person]') || el.id === 'tt-other-category' || el.id === 'tt-other-person');
+  }
+  function record(el) {
+    if (!fields.has(el)) fields.set(el, { base: value(el), dirty: false });
+  }
+  function modalElements() {
+    return Array.from(document.querySelectorAll('#cust-modal,#fw-modal,#v20-invoice-modal,#v20-settings-modal,#v24-swap-modal')).filter(visible);
+  }
+  function cleanup() {
+    for (const el of fields.keys()) if (!el.isConnected) fields.delete(el);
+  }
+  function clear(root, releaseFocus) {
+    if (!root) return;
+    for (const el of fields.keys()) if (root === el || root.contains(el)) fields.delete(el);
+    const active = document.activeElement;
+    if (releaseFocus && active && (root === active || root.contains(active)) && typeof active.blur === 'function') active.blur();
+  }
+  function blocked(host, opts) {
+    opts = opts || {};
+    if (!host || !host.isConnected) return false;
+    const admin = $('admin-view');
+    if (!admin || admin.classList.contains('hidden')) return false;
+    const modals = modalElements();
+    if (host.childNodes.length === 0) return false;
+    if (!opts.scoped) {
+      if (modals.length) return true;
+      const junk = $('junk-form');
+      if (junk && visible(junk)) return true;
+    }
+    const ev = window.event;
+    let intentional = null;
+    if (ev && (ev.type === 'change' || ev.type === 'input') && isField(ev.target) && (filter(ev.target) || immediate(ev.target))) intentional = ev.target;
+    // Ignore only the control that explicitly requested this render.
+    const ignored = el => intentional && el === intentional;
+    if (Array.from(host.querySelectorAll('[data-tt-form]')).length || host.matches('[data-tt-form]')) return true;
+    const expense = host.id === 'v20-expenses-body' ? $('v20-exp-form') : null;
+    if (expense && typeof window.v26ExpenseEditing === 'function' && window.v26ExpenseEditing()) {
+      if (!(intentional && filter(intentional) && opts.expenseFilter)) return true;
+    }
+    const active = document.activeElement;
+    if (isField(active) && host.contains(active) && visible(active) && !ignored(active)) return true;
+    for (const [el, st] of fields) {
+      if (!el.isConnected) { fields.delete(el); continue; }
+      if (!st.dirty || ignored(el)) continue;
+      if (host.contains(el)) {
+        if (value(el) === st.base) { st.dirty = false; continue; }
+        if (opts.expenseFilter && intentional && filter(intentional) && el.closest('#v20-exp-form')) continue;
+        return true;
+      }
+    }
+    return false;
+  }
+  function schedule(delay) {
+    if (!pending.size) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(flush, delay == null ? 120 : delay);
+  }
+  function flush() {
+    timer = null;
+    if (!pending.size) return;
+    if (pointerDown && Date.now() - pointerAt < 1500) { schedule(300); return; }
+    cleanup();
+    for (const [key, item] of Array.from(pending)) {
+      const fn = registry.get(key);
+      if (!fn) { pending.delete(key); continue; }
+      const host = fn.host();
+      if (host && host.isConnected && blocked(host, fn.opts)) continue;
+      pending.delete(key);
+      try { fn.original.apply(item.ctx, item.args); }
+      catch (e) { console.error('Deferred refresh failed: ' + key, e); }
+    }
+  }
+  function wrap(key, original, host, opts) {
+    const entry = { original, host, opts: opts || {} };
+    registry.set(key, entry);
+    return function(...args) {
+      const el = host();
+      if (blocked(el, entry.opts)) {
+        pending.set(key, { ctx: this, args });
+        return;
+      }
+      pending.delete(key);
+      return original.apply(this, args);
+    };
+  }
+  document.addEventListener('focusin', e => {
+    const el = e.target;
+    if (isField(el) && el.closest('#admin-view')) {
+      const st = fields.get(el);
+      if (!st || !st.dirty) fields.set(el, { base: value(el), dirty: false });
+    }
+  }, true);
+  const track = e => {
+    const el = e.target;
+    if (!isField(el) || !el.closest('#admin-view')) return;
+    if (filter(el) || immediate(el) || preservedSelector(el)) return;
+    if (!fields.has(el)) fields.set(el, { base: defaultValue(el), dirty: false });
+    const st = fields.get(el);
+    st.dirty = value(el) !== st.base;
+    if (el.type === 'radio' && el.name) {
+      document.querySelectorAll('input[type="radio"]').forEach(r => {
+        if (r.name === el.name && fields.has(r)) { const s = fields.get(r); s.dirty = value(r) !== s.base; }
+      });
+    }
+    schedule(300);
+  };
+  document.addEventListener('input', track, true);
+  document.addEventListener('change', track, true);
+  document.addEventListener('reset', () => schedule(300), true);
+  document.addEventListener('focusout', () => schedule(350), true);
+  document.addEventListener('pointerdown', () => { pointerDown = true; pointerAt = Date.now(); }, true);
+  const up = () => { pointerDown = false; schedule(350); };
+  document.addEventListener('pointerup', up, true);
+  document.addEventListener('pointercancel', up, true);
+  document.addEventListener('keydown', () => schedule(350), true);
+
+  // One return-to-app refresh. Picker and keyboard focus events do not reload data.
+  let hiddenAt = document.hidden ? Date.now() : null;
+  let resumeTimer = null;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (hiddenAt === null) hiddenAt = Date.now();
+      if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null; }
+      return;
+    }
+    const away = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+    hiddenAt = null;
+    if (away <= 30000) return;
+    if (resumeTimer) clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(() => {
+      resumeTimer = null;
+      if (document.hidden) return;
+      if (typeof window.v26Resume === 'function') window.v26Resume();
+    }, 750);
+  });
+
+  function start() {
+    const observer = new MutationObserver(() => { if (pending.size && !timer) schedule(120); });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class','hidden','style'] });
+  }
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+  return { wrap, blocked, clear, schedule, flush, pending: () => Array.from(pending.keys()), modalElements, visible, cleanup };
+})();
+
     // Simple client-side gate. For stronger protection later, use Netlify Identity or a server check.
     const ADMIN_HASH = 'b7e4c8f1a9d2e6b3c5f8a1d4e7b0c3f6'; // placeholder — real check below
     const TEMPLATES = {
@@ -1472,6 +1654,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       Object.keys(weightDrafts).forEach(key => {
         if (key.slice(key.indexOf('-') + 1) === String(jobId)) delete weightDrafts[key];
       });
+      panels().forEach(panel => window.v26.clear(panel, !panel.closest('#modal-body')));
       panels().filter(panel => panel.closest('#modal-body')).forEach(panel => syncWeightPanel(panel, lbs));
       updateClientSpend();
       renderJobWeightViews();
@@ -2803,8 +2986,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       if (!bookingsTimer) bookingsTimer = setInterval(loadBookings, 30000);
       if (!window.__oakSyncFocus) {
         window.__oakSyncFocus = true;
-        document.addEventListener('visibilitychange', () => { if (!document.hidden && adminStarted) loadBookings(); });
-        window.addEventListener('focus', () => { if (adminStarted) loadBookings(); });
+        // Return-to-app refreshes are handled once by the v26 visibility handler.
       }
     }
 
@@ -3143,7 +3325,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     $('fw-new').onclick=()=>openForm(null,null);
     $('fw-retry').onclick=loadSales;
     $('fw-interest-refresh').onclick=loadInterests;
-    ['fw-interest-type','fw-interest-status','fw-interest-search'].forEach(id=>$(id).addEventListener('input',renderInterests));
+    ['fw-interest-type','fw-interest-status','fw-interest-search'].forEach(id=>$(id).addEventListener('input',()=>renderInterests()));
     $('fw-interest-list').addEventListener('click',async e=>{
       const b=e.target.closest('[data-interest-action]');
       if(!b || busy || !signedIn || !interestsReady) return;
@@ -3171,7 +3353,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       finally { busy=false; b.disabled=false; }
     });
     setInterval(()=>{if(started && signedIn && !document.hidden) loadInterests();},60000);
-    ['fw-search','fw-filter-payment','fw-from','fw-to'].forEach(id=>$(id).addEventListener('input',renderList));
+    ['fw-search','fw-filter-payment','fw-from','fw-to'].forEach(id=>$(id).addEventListener('input',()=>renderList()));
     $('fw-clear').onclick=()=>{ ['fw-search','fw-filter-payment','fw-from','fw-to'].forEach(id=>$(id).value=''); renderList(); };
     $('fw-export').onclick=()=>{
       if(!ready) return;
@@ -3186,6 +3368,8 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='firewood-sales-'+today()+'.csv'; a.click();
       setTimeout(()=>URL.revokeObjectURL(a.href),1000);
     };
+    renderList = window.v26.wrap('renderList', renderList, () => $('fw-list'));
+    renderInterests = window.v26.wrap('renderInterests', renderInterests, () => $('fw-interest-list'));
     window.__oakFirewoodInterest = id => interests.find(r => String(r.id) === String(id));
     window.__oakFirewood = { sales: () => sales, ready: () => ready, refresh: () => refreshAll(), modalOpen: () => modalCustomer,
       linkSale: (id, cid) => { const sale=sales.find(x=>String(x.id)===String(id)); if(sale) sale.customer_id=cid; } };
@@ -5021,6 +5205,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           if (!data || !data.length) throw new Error('The time entry was not saved.');
         }
         form.remove();
+        if (ttLoading) { try { await ttLoading; } catch (e) {} }
         await ttLoad();
         ttToast('Time saved');
       } catch (e) {
@@ -5118,8 +5303,6 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     function ttRenderHours() {
       const host = document.getElementById('tt-hours-body');
       if (!host) return;
-      const active = document.activeElement;
-      if (active && host.contains(active) && active.closest('[data-tt-form]')) return;
       const person = ttDefaultPerson();
       const running = ttEntries.filter(e => e.running);
       const months = Array.from(new Set(ttEntries.map(e => String(e.entry_date || '').slice(0, 7)).filter(Boolean))).sort().reverse();
@@ -5227,9 +5410,19 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       }
     }
 
+    const v26PendingTimePanels = new Set();
     function ttRefreshPanels() {
-      document.querySelectorAll('[data-tt-panel]').forEach(panel => {
-        if (panel.querySelector('[data-tt-form]')) return;
+      document.querySelectorAll('[data-tt-panel]').forEach(panel => { ttRefreshOnePanel(panel); });
+    }
+    function ttRefreshOnePanel(panel) {
+      if (!panel || !panel.isConnected) return;
+      {
+        const modal = window.v26.modalElements().find(m => m.contains(panel));
+        if (panel.querySelector('[data-tt-form]') || window.v26.blocked(panel, { scoped: !!modal })) {
+          v26PendingTimePanels.add(panel);
+          return;
+        }
+        v26PendingTimePanels.delete(panel);
         const kind = panel.dataset.ttKind;
         const ref = panel.dataset.ttRef;
         const task = panel.querySelector('[data-tt-task]');
@@ -5244,7 +5437,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         const p2 = next.querySelector('[data-tt-person]');
         if (t2 && taskVal) t2.value = taskVal;
         if (p2 && personVal) p2.value = personVal;
-      });
+      }
     }
 
     function ttRenderAll() {
@@ -5261,7 +5454,13 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     function ttTick() {
       document.querySelectorAll('[data-tt-elapsed]').forEach(el => {
         const start = new Date(el.getAttribute('data-tt-elapsed')).getTime();
-        if (Number.isFinite(start)) el.textContent = ttClock(Date.now() - start);
+        if (Number.isFinite(start)) {
+          const text = ttClock(Date.now() - start);
+          const node = el.firstChild;
+          if (node && node.nodeType === 3 && !node.nextSibling) {
+            if (node.data !== text) node.data = text;
+          } else el.textContent = text;
+        }
       });
     }
 
@@ -5489,8 +5688,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
       ttTick();
       if (ttSignedIn() && !document.hidden) ttLoad();
     }, 15000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && ttSignedIn()) ttLoad(); });
-    window.addEventListener('focus', () => { if (ttSignedIn()) ttLoad(); });
+    window.v26Resume = function() {
+      if (ttSignedIn()) loadBookings();
+      if (ttSignedIn()) ttLoad();
+    };
 
 
     // ===== CRM v20: Overdue Alerts, Invoices, Expenses & Profit, Calendar, Review Requests, Today Route, Settings =====
@@ -6311,7 +6512,10 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         if (error) throw error;
         if (!data || !data.length) throw new Error('Expense was not saved.');
         v20ExpEditing = null;
+        window.v26.clear(document.getElementById('v20-exp-form'), true);
+        if (v20Loading) { try { await v20Loading; } catch (e) {} }
         await v20LoadAll();
+        v20RenderExpensesTab();
         v20Toast('Expense saved');
       } catch (e) {
         console.error(e);
@@ -6328,6 +6532,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     }
     function v20EditExpense(id) {
       v20ExpEditing = id;
+      window.v26.clear(document.getElementById('v20-exp-form'), true);
       v20RenderExpensesTab();
       const form = document.getElementById('v20-exp-form');
       if (form) form.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -6362,7 +6567,7 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
           '<label class="block text-xs text-stone-400">Notes<textarea id="v20-exp-notes" rows="2" class="' + V20_INP + ' mt-1">' + v20Esc(ex ? ex.notes : '') + '</textarea></label>' +
           '<p id="v20-exp-err" class="hidden text-xs text-red-400"></p>' +
           '<div class="flex gap-2"><button type="button" id="v20-exp-save" onclick="v20SaveExpense()" class="flex-1 py-2 rounded bg-[#4A633C] text-white font-bold text-sm">' + (ex ? 'Update Expense' : 'Save Expense') + '</button>' +
-          (ex ? '<button type="button" onclick="v20ExpEditing=null;v20RenderExpensesTab()" class="px-4 py-2 rounded border border-[#3B5030] text-sm">Cancel</button>' : '') + '</div>' +
+          (ex ? '<button type="button" onclick="window.v26CancelExpense()" class="px-4 py-2 rounded border border-[#3B5030] text-sm">Cancel</button>' : '') + '</div>' +
         '</div>' +
         '<div class="bg-[#1A2018] p-4 rounded-xl border border-[#3B5030] space-y-2">' +
           '<div class="flex justify-between items-center"><div class="font-bold text-sm">Expenses</div><div class="font-black text-[#A3C78C]" data-v20-exp-total>' + v20Money(total) + '</div></div>' +
@@ -7067,8 +7272,15 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
     });
 
     document.addEventListener('change', e => {
-      if (e.target.id === 'v20-exp-fmonth') { v20ExpFilter.month = e.target.value; v20RenderExpensesTab(); }
-      if (e.target.id === 'v20-exp-fcat') { v20ExpFilter.category = e.target.value; v20RenderExpensesTab(); }
+      if (e.target.id !== 'v20-exp-fmonth' && e.target.id !== 'v20-exp-fcat') return;
+      if (e.target.id === 'v20-exp-fmonth') v20ExpFilter.month = e.target.value;
+      if (e.target.id === 'v20-exp-fcat') v20ExpFilter.category = e.target.value;
+      const old = document.getElementById('v20-exp-form');
+      window.v26.expenseFilter = true;
+      try { v20RenderExpensesTab(); }
+      finally { window.v26.expenseFilter = false; }
+      const next = document.getElementById('v20-exp-form');
+      if (old && next && old !== next) next.replaceWith(old);
     });
 
     // Hook switchTab to handle the 4 new tabs cleanly
@@ -7824,6 +8036,68 @@ tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui',
         }
       });
       return out;
+    };
+
+
+    // ===== CRM v26: protect every list and time panel from background re-rendering =====
+    window.v26ExpenseEditing = () => !!v20ExpEditing;
+    window.v26CancelExpense = () => { v20ExpEditing = null; window.v26.clear(document.getElementById('v20-exp-form'), true); v20RenderExpensesTab(); };
+    const v26Renderers = {
+      renderFleet: 'fleet-list',
+      renderJobs: 'jobs-list',
+      renderCompleted: 'completed-list',
+      renderCustomers: 'customers-list',
+      renderQuotes: 'quotes-list',
+      renderMessages: 'messages-list',
+      renderReports: 'reports-content',
+      renderPeriodReports: 'period-reports',
+      renderJunk: 'junk-list',
+      refreshClientDropdown: 'job-client',
+      ttRenderHours: 'tt-hours-body',
+      v20RenderInvoicesTab: 'v20-invoices-body',
+      v20RenderExpensesTab: 'v20-expenses-body',
+      v20RenderCalendarTab: 'v20-calendar-body',
+      v20RenderTodayTab: 'v20-today-body'
+    };
+    for (const [name, id] of Object.entries(v26Renderers)) {
+      let original = eval(name);
+      if (name === 'ttRenderHours') {
+        const base = original;
+        original = function() {
+          const cat = document.getElementById('tt-other-category');
+          const who = document.getElementById('tt-other-person');
+          const c = cat && cat.value, w = who && who.value;
+          const result = base.apply(this, arguments);
+          const c2 = document.getElementById('tt-other-category');
+          const w2 = document.getElementById('tt-other-person');
+          if (c2 && c) c2.value = c;
+          if (w2 && w) w2.value = w;
+          return result;
+        };
+      }
+      const wrapped = window.v26.wrap(name, original, () => document.getElementById(id), name === 'v20RenderExpensesTab' ? { get expenseFilter() { return !!window.v26.expenseFilter; } } : {});
+      window[name] = wrapped;
+      eval(name + ' = wrapped');
+    }
+
+    setInterval(() => {
+      for (const panel of Array.from(v26PendingTimePanels)) {
+        if (!panel.isConnected) { v26PendingTimePanels.delete(panel); continue; }
+        const modal = window.v26.modalElements().find(m => m.contains(panel));
+        if (!panel.querySelector('[data-tt-form]') && !window.v26.blocked(panel, { scoped: !!modal })) {
+          v26PendingTimePanels.delete(panel);
+          ttRefreshOnePanel(panel);
+        }
+      }
+      if (window.v26.pending().length) window.v26.flush();
+    }, 500);
+
+    window.refreshReceiptControls = refreshReceiptControls = function() {
+      document.querySelectorAll('#modal-body [data-receipt-controls]').forEach(el => {
+        if (el.contains(document.activeElement) && document.activeElement.type === 'file' && document.activeElement.files && document.activeElement.files.length) return;
+        const job = state.jobs.find(j => String(j.id) === String(el.dataset.receiptControls));
+        if (job) el.innerHTML = receiptControls(job);
+      });
     };
 
 </script>
